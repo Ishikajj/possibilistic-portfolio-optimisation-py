@@ -1,16 +1,20 @@
 """Boxplot of portfolio weight distributions pooled across all result folders.
 
-One box per strategy, weights pooled across all datasets (KF + simulated).
-Whiskers at 1.5x IQR, fliers subsampled for rendering performance.
+One box per strategy, weights pooled across all dataset folders of one run
+folder (KF + simulated). Whiskers at 1.5x IQR, fliers subsampled for rendering
+performance.
+
+    uv run python -m possibilistic_portfolio.plot_weight_distributions [run folder]
 """
 
+import argparse
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from possibilistic_portfolio.config import FIGURES_DIR, RESULTS_DIR
+from possibilistic_portfolio.config import FIGURES_DIR, RESULTS_DIR, ROOT
 
 OUTPUT_PATH = FIGURES_DIR / "weight_distributions.png"
 
@@ -18,6 +22,14 @@ OUTPUT_PATH = FIGURES_DIR / "weight_distributions.png"
 # doesn't have are skipped (plain: runs from 2026-11-17; masked / power / exp:
 # older runs, or runs with necessity switched on).
 STRATEGIES = [
+    ("equal_weight", "1/N", "benchmark"),
+    ("market_weight", "Market", "benchmark"),
+    ("minimum_variance", "Min-var", "benchmark"),
+    ("historical_expanding", "Historical", "frequentist"),
+    ("rolling_window_long", "Rolling 252", "frequentist"),
+    ("rolling_window_short", "Rolling 63", "frequentist"),
+    ("jorion_bayes_stein", "Jorion", "shrinkage"),
+    ("kan_zhou_three_fund", "Kan-Zhou", "shrinkage"),
     ("bayesian_averaging", "Bayesian MA", "bayesian"),
     ("possibilistic_plain", "Poss. Plain", "possibilistic"),
     ("possibilistic_masked", "Poss. Masked", "possibilistic"),
@@ -122,12 +134,16 @@ def plot(pooled: dict[str, np.ndarray]) -> None:
         patch.set_alpha(0.75)
 
     for fliers, colour in zip(bp["fliers"], colours):
-        fliers.set_color(colour)
+        fliers.set_markerfacecolor(colour)
+        fliers.set_markeredgecolor(colour)
 
     ax.axhline(0, color="black", linewidth=0.8, linestyle="--", alpha=0.4)
     ax.set_xticks(range(1, len(labels) + 1))
     ax.set_xticklabels(labels, rotation=30, ha="right")
-    ax.set_ylabel("Portfolio Weight")
+    # symlog: weights range from ~0.1 (1/N) to ~1e4 (rolling 63); linear
+    # within [-1, 1], log beyond
+    ax.set_yscale("symlog", linthresh=1)
+    ax.set_ylabel("Portfolio weight (symlog)")
     ax.set_title("Portfolio Weight Distributions — All Datasets & Strategies")
 
     # Legend for groups
@@ -138,7 +154,7 @@ def plot(pooled: dict[str, np.ndarray]) -> None:
         for g, c in GROUP_COLOURS.items()
         if any(s[2] == g for s in STRATEGIES)
     ]
-    ax.legend(handles=legend_elements, loc="upper right", fontsize=9)
+    ax.legend(handles=legend_elements, loc="upper left", fontsize=9)
 
     plt.tight_layout()
     OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -147,11 +163,28 @@ def plot(pooled: dict[str, np.ndarray]) -> None:
     plt.close()
 
 
-if __name__ == "__main__":
-    print("Collecting weights...")
-    pooled = collect_weights(RESULTS_DIR)
+def _cli() -> None:
+    parser = argparse.ArgumentParser(
+        description="Boxplot of weight distributions over a run folder."
+    )
+    parser.add_argument(
+        "run_folder",
+        nargs="?",
+        type=Path,
+        default=RESULTS_DIR,
+        help=f"run folder (default {RESULTS_DIR.name}/); relative to dev/",
+    )
+    run_folder = ROOT / parser.parse_args().run_folder  # absolute stays
+    if not run_folder.is_dir():
+        parser.error(f"{run_folder} is not a folder")
+    print(f"Collecting weights from {run_folder.name}...")
+    pooled = collect_weights(run_folder)
     for algo_name, _, _ in STRATEGIES:
         n = len(pooled[algo_name])
         print(f"  {algo_name}: {n:,} values")
     print("Plotting...")
     plot(pooled)
+
+
+if __name__ == "__main__":
+    _cli()

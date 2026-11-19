@@ -1,87 +1,67 @@
 # Dev TODO
 
-The refactor (merged into `post-fyp` on 2026-11-19) is in git history: its
-plan and the done items of this file are in commit `599c77a`
-(`git show 599c77a:REFACTOR_PLAN.md`, `git show 599c77a:TOOLING_TODO.md`).
+## Research directions (highest priority first; one branch each, merged into `post-fyp` when done)
 
-## Open
-
-- [ ] **Delete `results_baseline/`** (2026-11-17, `411052a + uncommitted
-  changes`): replaced by `results_2026-11-19` (the baseline: defaults, all
-  algorithms, real + simulated, `d9d44db`, evaluated). `results_merge0.15`
-  (same with merging at 0.15, `599c77a`) is the merging-on run of the ablation.
-- [ ] **`predictive_diagnostics.ipynb`**: same fixes as `analysis.ipynb` got
-  (2026-11-19): run folder from `config.ROOT`, `possibilistic_plain` instead of
-  the necessity schemes, `predictive.load_predictive` instead of the old
-  `*_mus.npy` / `*_sigmas.npy`, diagnostics indexed by Date (no `"t"`, no
-  `nec_*` without `--necessity`).
-- [ ] **`analysis.ipynb` narrative** (code is current; the text is the FYP's):
-  update the percentages in cells 18 / 23 (now: turnover −51% / −69%, Sharpe
-  cost 7.2% / 2.2%, unconstrained / long-only); cell 5 says BMA merges (it
-  doesn't); cell 10 says Student-t predictive (scoring is Gaussian); the
-  Mahalanobis heatmap says "lower is better" (calibrated ≈ √n: BMA's lower
-  value means a too-wide Σ).
-- [ ] **`plot_weight_distributions.py`**: `RESULTS_DIR` points at a results folder
-  that may not exist; `STRATEGIES` only covers Bayesian + possibilistic, though
-  `GROUP_COLOURS` lists benchmark groups too.
-- [~] **Necessity on GPU** (`device="cuda"`): untested (PyTorch not installed);
-  GPU scoring is no longer planned.
-
-Minor tidying (no effect on results; fix when next in those files):
-- [ ] One list of French files: `config.FRENCH_PORTFOLIO_FILES` and `table1_summary_stats.PORTFOLIO_CONFIGS` (+ its own `START`/`END`, duplicating `config.START_DATE`/`END_DATE`) can drift apart.
-- [ ] Demo mains in algorithm modules (`bayesian_averaging.main`, `possibilistic_bayesian.demo_run_core`) are the only reason they import data loading; `--algorithms` does the same.
-- [ ] `faster_necessity.py`: GPU path (~400 lines) into its own file; masked / power / exp formulas next to `possibilistic_bayesian._scheme_weights`.
-- [ ] `pipeline_wrapper.py` (~920 lines): run record (`config.json`, `run.log`, resume) into its own module; one driver for the real and simulated loops.
-- [ ] Rolling-window slice `iloc[t-w+1 : t+1]` written 5 times (historical, rolling, Jorion, Kan-Zhou, min-var): one helper.
-- [ ] Simulated CSVs read in two places with different column rules (pipeline: `Asset*`; Table 1: all but `Date`): one `simulated_datasets.load_sim`.
-
-## Research directions (one branch each, merged into `post-fyp` when done)
-
-- [ ] **Possibilistic over-confidence on simulated data** (branch
-  `research/sim-overconfidence`). Mean Mahalanobis d²/n = 2.50 on every
-  simulated DGP (calibrated = 1; historical / Jorion / Kan-Zhou ≈ 1.0, BMA
-  1.40), but ≈ 1.0 on real data; same in the FYP results (2.51 / 2.51 / 2.02
-  masked / exp / power), so not from the refactor. The pool is always exactly
-  the 100 newest models on simulated data (ν from 2 to 101, `nu_mean` = 51.5
-  at every step); on real data it sometimes keeps older models (`nu_mean` up
-  to 365) but also falls back to the newest 100. Unverified guess: older
-  models' possibilities collapse relative to the newborns (or underflow to
-  ties) and pruning keeps the newest; simulated returns are ~3× more volatile
-  (daily sd ≈ 0.03 vs 0.01). May also drive possibilistic's lower turnover and
-  smoother means in general.
-- [ ] **Anderson & Cheng's integral** (branch `research/ac-integral`): add the
-  integral as defined in Anderson & Cheng (2016) and see how the results
-  change. *Which equation (number) to confirm before starting.*
-- [ ] **Why possibilistic allocations are more stable** (branch
-  `research/sharing-prior`). Hypothesis: the perfect sharing prior in BMA forces
-  the models to redistribute probability mass at every step (sum
-  constraint); the uninformed possibilistic prior has no such constraint.
-  Experiment: sweep BMA's sharing-prior parameter and plot Sharpe and turnover
-  against it, with possibilistic as a reference point; then the other priors
-  Anderson & Cheng use.
-- [ ] **Robust Bayesian averaging** (branch `research/robust-bayes`): A&C's
-  robust BA under probability and under possibility, and whether it fits the
-  possibilistic framework.
-- [ ] **Model drift after ~12,000 periods** (branch `research/model-drift`):
-  appears inherent (not tied to a time period) after about 12,000 periods;
-  find out why.
-
-## After the paper — research design
-
-- [~] **Possibilistic merge: ν of the merged model** — `_merge_two_models` uses
-  ν′ = max(ν₁ + ν₂ − n, n + 2) (thesis eq. 5.5), borrowed from the probabilistic
-  inverse-Wishart. Possibilistic newborns start at ν = 1, so merging two young
-  models jumps ν up to n + 2. A modelling choice; the code implements the thesis.
-- [~] **Simulated datasets: settings for the extension** (to be regenerated with
-  new settings; changing them means changing tests).
-  - A&C (2016) Appendix A, DGP 1 (iid) and DGP 2 (regime) are matched exactly by `simulate_iid` / `simulate_regime_shifts` (RF, factor, B, Σ, p_switch = 0.5, ρ = 0.95, σ_μ = 0.001, σ_g). Differences in the experiment: A&C use **41 datasets per DGP** (Monte Carlo) of **12,000 days**; we use 1 dataset (seed 42) of 10,000 days → one sample path mixes real differences with luck; use several seeds for the paper.
-  - A&C's "regime" DGP is effectively a persistent AR(1) mean with jumpy innovations (persistence 0.975/day, half-life ≈ 27 days, moving mean ≈ 10% of factor variance), not discrete Markov regimes — same family as our OU `mean_reverting` DGP.
-  - Our OU `mean_reverting` (half-life ≈ 13.5 days, moving mean ≈ 40% of factor variance) and `stochastic_volatility` (vol half-life ≈ 14 days) are far more extreme than the literature (predictive R² ~1–2% monthly, half-lives of months–years; daily vol persistence ≈ 0.98–0.99). Either present them as stress tests or recalibrate towards literature values.
-  - `cov_break` average vol ≈ 19% and `stochastic_volatility` average vol ≈ 17.7% (σ̄² is the median of v, not the mean) are not matched to the iid 16%, unlike regime / mean-reverting. Decide whether DGPs should share the unconditional variance.
-  - The comment above `_simulate_factor_regime_mean` ("this is weird - better use the ou reversion process") was a wish for an OU mean; it is kept as is (the OU version exists as `simulate_mean_reverting_factor`; the regime helper is A&C's DGP 2 as published).
+1. [ ] **Why possibilistic allocations are more stable / what lowers turnover
+   vs BMA** (branch `research/sharing-prior`). Jorion and Kan-Zhou also give
+   up a little Sharpe for much lower turnover; possibilistic does the same,
+   with an even larger turnover reduction. Earlier inspection: the covariance
+   estimate is remarkably accurate, so Markowitz doesn't swing; visually the
+   means and covariance determinants look much more stable than BMA's.
+   Identify exactly which step of the algebra drives this. Hypothesis: the
+   perfect sharing prior in BMA forces the models to redistribute probability
+   mass at every step (sum constraint); the uninformed possibilistic prior has
+   no such constraint. Experiment: sweep BMA's sharing-prior parameter and plot
+   Sharpe and turnover against it, with possibilistic as a reference point;
+   then the other priors Anderson & Cheng use. Item 5 may help.
+2. [ ] **Why possibilistic does worse on simulated than on real data**
+   (branch `research/sim-overconfidence`). Is there a DGP, or a metric, where
+   it does better? If so, what drives it? Mean Mahalanobis d²/n = 2.50 on every
+   simulated DGP (calibrated = 1; historical / Jorion / Kan-Zhou ≈ 1.0, BMA
+   1.40), but ≈ 1.0 on real data; same in the FYP results (2.51 / 2.51 / 2.02
+   masked / exp / power), so not from the refactor. The pool is always exactly
+   the 100 newest models on simulated data (ν from 2 to 101, `nu_mean` = 51.5
+   at every step); on real data it sometimes keeps older models (`nu_mean` up
+   to 365) but also falls back to the newest 100. Unverified guess: older
+   models' possibilities collapse relative to the newborns (or underflow to
+   ties) and pruning keeps the newest; simulated returns are ~3× more volatile
+   (daily sd ≈ 0.03 vs 0.01). May also drive possibilistic's lower turnover and
+   smoother means in general.
+3. [ ] **Model drift after ~12,000 periods** (branch `research/model-drift`):
+   appears inherent (not tied to a time period) after about 12,000 periods;
+   find out why. First step: rolling Sharpe (and other rolling metrics) across
+   the 20 real and 6 simulated datasets. Sharpe showed strong decay earlier:
+   bad predictives or alpha decay? Per dataset folder there are
+   `rolling_sharpe.csv`, `log_likelihood.csv` and `mahalanobis.csv`; a rolling
+   log-likelihood / Mahalanobis next to the rolling Sharpe separates the two.
+4. [ ] **Anderson & Cheng eqs. 15–21: robust Bayesian averaging under
+   possibility** (branch `research/ac-integral`; core of a future paper). A&C's
+   main results: understand the integrals and the method; work out what
+   carrying them over to possibility theory needs, whether it is logically and
+   mathematically justified, and if so how it performs (under probability and
+   under possibility).
+   Theory, hypotheses and tests go in the branch's notebook (A&C eqs. 15–21
+   checked, possibilistic version via Hieu et al. 2025 eq. (1): drafted).
+5. [ ] **Jorion Bayes-Stein and Kan-Zhou in depth** (idea, no branch or
+   hypothesis yet; core of a future paper with item 4). Understand both
+   procedures and the prof's remark that shrinkage methods are more applicable
+   in the possibility setting than in the probability setting: why? Find more
+   literature. Goal: see how they could augment the possibilistic strategy.
 
 ## Notes for the paper
 
+- **Data refresh (2026-11-20): headline results hold.** Kenneth French files
+  re-downloaded (CRSP vintage 202609, to 2026-09-30, 11,782 days; was 202601,
+  to 2026-01-30, 11,615 days; old files in `../datasets/french_202601/`). French
+  rebuilds the whole history each vintage, so past values moved too (mostly
+  rounding-sized; largest single change 17.9 pp, ST reversal VW), i.e. this
+  tests 8 more months + a revised history. Possibilistic vs BMA, means over
+  the 20 real datasets, `results_2026-11-19` → `results_2026-11-20`: turnover
+  −50.7% → −50.3% (unconstrained), −69.3% → −68.8% (long-only); Sharpe cost
+  7.2% → 7.0% / 2.1% → 2.5%; avg log-likelihood 39.38 vs 37.21 → 39.28 vs
+  37.14, possibilistic better on 20/20 in both. Notebooks now read
+  `results_2026-11-20`. The BE/ME and ME files are trimmed to their 10 decile
+  columns (French's names "Dec 2", not Excel's "Dec-02" as before).
 - **Merging ablation (2026-11-19) → merging off by default.** Possibilistic
   with merging at 0.15 (FYP, `results_merge0.15`) vs off (`results_2026-11-19`)
   on all 26 datasets (`merge_ablation.ipynb`; Newey-West, 22 lags, Sharpe:
@@ -102,15 +82,7 @@ Minor tidying (no effect on results; fix when next in those files):
   a consistent pattern, not 20 independent results. Optional extra: 0.10 and
   0.224 runs (`--algorithms possibilistic --merge-threshold H`), picked up by
   the notebook automatically.
-- **Headline results hold after the fixes** (`results_2026-11-19`, 20 real
-  datasets, possibilistic vs BMA, means): turnover −51% unconstrained / −69%
-  long-only, Sharpe −7.2% / −2.2% (FYP: ~−50% / ~−69%, ~6.7% / ~3.4%);
-  avg log-likelihood 39.38 vs 37.21. Significance not tested yet.
 
-- **Masked = plain in practice:** on the snapshot slices no model ever got a
-  necessity score of exactly 0 (`frac_nec_zero` = 0 at every step; mean score
-  0.38 real / 0.30 simulated), so the masked scheme equals plain possibility
-  weighting there; only power and exp differ.
 - **Kan-Zhou:** the incomplete-beta parameters follow Kan & Zhou's own paper
   (eq. 66): B((N−1)/2, (T−N+1)/2) and exponent −(T−2)/2. Anderson & Cheng print
   the second beta parameter as (w+1)/2, a typo (only (w−n+1)/2 gives the
@@ -127,10 +99,39 @@ Minor tidying (no effect on results; fix when next in those files):
   lowest-ranked kept model, not the youngest): no effect on real data — on the
   full 10 Industry VW run, with the possibilistic pool at its cap of 100 almost
   every step, old and new rule give identical forecasts.
-- **FYP results vs now** (changes that move numbers, all deliberate): turnover
-  no longer diluted by NaN rows; benchmarks estimate at t from returns up to
-  and including t (were t−1); historical is truly expanding; possibilistic
-  weights start at `start` (were `burn_in`); every strategy scored on one
-  common window; Bayesian newborn prior divides by t / t−1 (were t−1 / t−2);
-  Kan-Zhou formula and forecast as above; default possibilistic output is
-  plain possibility weighting; possibilistic merging off (above).
+
+## Open
+
+- [ ] **Simulated datasets: settings for the extension** (to be regenerated with
+  new settings; changing them means changing tests). Includes A&C's design:
+  41 datasets per DGP, results averaged (less noisy than our one path per DGP).
+  Low priority: current results are already indicative.
+  - A&C (2016) Appendix A, DGP 1 (iid) and DGP 2 (regime) are matched exactly by `simulate_iid` / `simulate_regime_shifts` (RF, factor, B, Σ, p_switch = 0.5, ρ = 0.95, σ_μ = 0.001, σ_g). Differences in the experiment: A&C use **41 datasets per DGP** (Monte Carlo) of **12,000 days**; we use 1 dataset (seed 42) of 10,000 days → one sample path mixes real differences with luck; use several seeds for the paper.
+  - A&C's "regime" DGP is effectively a persistent AR(1) mean with jumpy innovations (persistence 0.975/day, half-life ≈ 27 days, moving mean ≈ 10% of factor variance), not discrete Markov regimes — same family as our OU `mean_reverting` DGP.
+  - Our OU `mean_reverting` (half-life ≈ 13.5 days, moving mean ≈ 40% of factor variance) and `stochastic_volatility` (vol half-life ≈ 14 days) are far more extreme than the literature (predictive R² ~1–2% monthly, half-lives of months–years; daily vol persistence ≈ 0.98–0.99). Either present them as stress tests or recalibrate towards literature values.
+  - `cov_break` average vol ≈ 19% and `stochastic_volatility` average vol ≈ 17.7% (σ̄² is the median of v, not the mean) are not matched to the iid 16%, unlike regime / mean-reverting. Decide whether DGPs should share the unconditional variance.
+  - The comment above `_simulate_factor_regime_mean` ("this is weird - better use the ou reversion process") was a wish for an OU mean; it is kept as is (the OU version exists as `simulate_mean_reverting_factor`; the regime helper is A&C's DGP 2 as published).
+- [ ] **CRSP daily data**, to match A&C. Later: there is already a lot of
+  data to digest. `../datasets/crsp/` (downloaded March 2026) is out of date:
+  re-download when starting.
+- [~] **Possibilistic merge double-counts evidence** (merging is off by
+  default; only matters if it comes back). `_merge_two_models` adds the
+  evidence, κ′ = κ₁ + κ₂ and ν′ = max(ν₁ + ν₂ − n, n + 2) (thesis eq. 5.5,
+  borrowed from the probabilistic inverse-Wishart), as if the two models had
+  seen different data. But every model updates from its birth onwards, so the
+  older one has seen all of the younger one's days: adding counts those days
+  twice. Likely why merging was over-confident in the ablation (Notes for the
+  paper). Possible fix: ν′ = max(ν₁, ν₂), κ′ = max(κ₁, κ₂) (the older model's
+  evidence), keeping the between-means term in Λ; also removes the jump to
+  n + 2 when two young models merge. Not done: it changes the FYP behaviour at
+  0.15 and would need the ablation re-run.
+- [~] **Necessity on GPU** (`device="cuda"`): untested (PyTorch not installed);
+  GPU scoring is no longer planned.
+
+Minor tidying (no effect on results; fix when next in those files):
+- [ ] One list of French files: `config.FRENCH_PORTFOLIO_FILES` and `table1_summary_stats.PORTFOLIO_CONFIGS` (+ its own `START`/`END`, duplicating `config.START_DATE`/`END_DATE`) can drift apart.
+- [ ] Demo mains in algorithm modules (`bayesian_averaging.main`, `possibilistic_bayesian.demo_run_core`) are the only reason they import data loading; `--algorithms` does the same.
+- [ ] `faster_necessity.py`: GPU path (~400 lines) into its own file; masked / power / exp formulas next to `possibilistic_bayesian._scheme_weights`.
+- [ ] `pipeline_wrapper.py` (~920 lines): run record (`config.json`, `run.log`, resume) into its own module; one driver for the real and simulated loops.
+- [ ] Rolling-window slice `iloc[t-w+1 : t+1]` written 5 times (historical, rolling, Jorion, Kan-Zhou, min-var): one helper.
+- [ ] Simulated CSVs read in two places with different column rules (pipeline: `Asset*`; Table 1: all but `Date`): one `simulated_datasets.load_sim`.

@@ -50,13 +50,19 @@ every deliberate change since:
   columns in log_likelihood / mahalanobis / rolling_sharpe, their rows in
   scalars, and possibilistic_diagnostics (hellinger_avg now NaN). Every
   other strategy bit for bit (checked per column).
+- 2026-11-20 data, not code: Kenneth French files re-downloaded (CRSP vintage
+  202609, to 2026-09-30; was 202601, to 2026-01-30; old files in
+  ../datasets/french_202601/). French revises the whole history each vintage,
+  so the real slice moved; the simulated slice is bit for bit. The previous
+  reference is kept as reference_no_necessity_french202601.npz.
 
 tests/snapshots/reference.npz is the same run with real necessity
 (`make_snapshots.py --necessity`, ~70 min; regenerated 2026-11-17 from the
 final code, the FYP-code one is kept as reference_fyp_code_2026-11-13.npz).
 It still has merging at 0.15 (not regenerated after 2026-11-19), so its
 possibilistic outputs differ from a --necessity run of today's code; the rest
-is identical in the two references.
+is identical in the two references. Its real slice is from the 202601 data
+vintage (not regenerated after 2026-11-20).
 tests/snapshots/necessity_baseline.py is the cheap check of the necessity
 path (~5 min).
 
