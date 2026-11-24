@@ -187,9 +187,13 @@ def _newey_west_cov(moments: np.ndarray, n_lags: int) -> np.ndarray:
     """
     T = moments.shape[0]
     m = moments - moments.mean(axis=0)
-    S = (m.T @ m) / T
+    S = (
+        m.T @ m
+    ) / T  # covariance matrix for the moment conditions, this is k * k.
     for lag in range(1, n_lags + 1):
-        gamma = (m[lag:].T @ m[:-lag]) / T
+        gamma = (
+            m[lag:].T @ m[:-lag]
+        ) / T  # the covariance of the moment conditions
         weight = 1.0 - lag / (n_lags + 1.0)  # Bartlett kernel
         S += weight * (gamma + gamma.T)
     return S
@@ -242,19 +246,21 @@ def sharpe_difference_test(
     sigma_s = float(np.std(r_s, ddof=1))
     sigma_b = float(np.std(r_b, ddof=1))
     s_hat = float(np.mean(r_s)) / sigma_s  # Sharpe of strategy
-    sb_hat = float(np.mean(r_b)) / sigma_b  # Sharpe of benchmark (= s - d)
+    sb_hat = float(np.mean(r_b)) / sigma_b  # Sharpe of benchmark
     d_hat = s_hat - sb_hat
 
     # (T, 4) moment conditions at the estimates
-    g1 = r_s - s_hat * sigma_s
-    g2 = g1**2 - sigma_s**2
-    g3 = r_b - sb_hat * sigma_b
-    g4 = g3**2 - sigma_b**2
+    g1: np.ndarray = r_s - s_hat * sigma_s
+    g2: np.ndarray = g1**2 - sigma_s**2
+    g3: np.ndarray = r_b - sb_hat * sigma_b
+    g4: np.ndarray = g3**2 - sigma_b**2
     S = _newey_west_cov(np.column_stack([g1, g2, g3, g4]), n_lags)
 
-    # Delta method. Linearising the four conditions and solving for d gives
-    #   d_hat - d ≈ ḡ1/σ - s·ḡ2/(2σ²) - ḡ3/σ* + s*·ḡ4/(2σ*²),  s* = s - d
-    # so Var(√T·d_hat) = J_d S J_d' with J_d the coefficients below.
+    # Delta method.
+    # the d is not linear in the means and covariances. using the taylor expansion of d
+    # Linearising the four conditions and solving for d gives
+    #   d_hat - d ≈ ḡ1/σ - s·ḡ2/(2σ²) - ḡ3/σ* + s*·ḡ4/(2σ*²) = Jd * g.,  s* = s - d
+    # so Var(√T·d_hat) = J_d S J_d' with J_d the coefficients below. S is the covariance of the four moment conditions, estimated with Newey-West.
     J_d = np.array(
         [
             1.0 / sigma_s,
@@ -262,7 +268,7 @@ def sharpe_difference_test(
             -1.0 / sigma_b,
             sb_hat / (2.0 * sigma_b**2),
         ]
-    )
+    )  # jocobian of d_hat w.r.t. the means and variances of the two return series.
     avar_d = float(J_d @ S @ J_d)
     se_d = np.sqrt(max(avar_d, 0.0) / T)
 

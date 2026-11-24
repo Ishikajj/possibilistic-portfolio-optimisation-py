@@ -184,22 +184,27 @@ def test_prune_without_keep_newest_is_plain_top_k():
 # --- merging ---------------------------------------------------------------
 
 
-def test_merge_two_models_combines_statistics():
+def test_merge_two_models_takes_max_evidence():
     mu1, mu2 = np.array([0.0, 0.0, 0.0]), np.array([0.3, 0.0, -0.3])
     L = np.eye(N)
     mu, kappa, Lam, nu, poss = pb._merge_two_models(
         mu1, 1.0, L, 20.0, 0.4, mu2, 3.0, L, 30.0, 0.9, N
     )
     d = mu1 - mu2
-    assert np.allclose(mu, (1 * mu1 + 3 * mu2) / 4) and kappa == 4.0
-    assert np.allclose(Lam, 2 * L + (3 / 4) * np.outer(d, d))
-    assert nu == 20 + 30 - N and poss == 0.9
+    assert np.allclose(mu, (1 * mu1 + 3 * mu2) / 4) and kappa == 3.0
+    expected_Sigma = 0.4 * L / 20 + 0.6 * L / 30 + 0.25 * 0.75 * np.outer(d, d)
+    assert np.allclose(Lam, 30 * expected_Sigma)
+    assert nu == 30.0 and poss == 0.9
 
 
-def test_merge_two_young_models_floors_nu():
-    m = _niw()
-    _, _, _, nu, _ = pb._merge_two_models(*m[:3], 1.0, 1.0, *m[:3], 1.0, 1.0, N)
-    assert nu == N + 2
+def test_merge_identical_models_keeps_the_older_one():
+    # same mu and Sigma, different ages: merging must not add evidence
+    mu, Sigma = np.array([0.1, 0.0, -0.1]), np.eye(N)
+    out = pb._merge_two_models(
+        mu, 5.0, 5 * Sigma, 5.0, 1.0, mu, 2.0, 2 * Sigma, 2.0, 0.5, N
+    )
+    assert np.allclose(out[0], mu) and out[1] == 5.0 and out[3] == 5.0
+    assert np.allclose(out[2], 5 * Sigma)
 
 
 def test_hellinger_properties():

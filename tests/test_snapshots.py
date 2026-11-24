@@ -55,6 +55,12 @@ every deliberate change since:
   ../datasets/french_202601/). French revises the whole history each vintage,
   so the real slice moved; the simulated slice is bit for bit. The previous
   reference is kept as reference_no_necessity_french202601.npz.
+- 2026-11-25 possibilistic ridges 1e-10 -> 1e-16 (aggregation Lambda_hat, and
+  the Hellinger merge distance, which is unused with merging off). Only
+  possibilistic_plain (+ long-only) changed: weights by at most 1.4e-4,
+  Sigma by 5e-11, log-likelihood by 3e-6; every other strategy bit for bit
+  (checked per column). Same commit: merging takes the max of the two
+  models' evidence instead of the sum (no effect here, merging is off).
 
 tests/snapshots/reference.npz is the same run with real necessity
 (`make_snapshots.py --necessity`, ~70 min; regenerated 2026-11-17 from the

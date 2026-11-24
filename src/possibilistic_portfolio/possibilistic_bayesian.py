@@ -248,22 +248,38 @@ def _merge_two_models(
     poss2: float,
     n: int,
 ) -> tuple[np.ndarray, float, np.ndarray, float, float]:
-    """Merge two NIW models by combining their sufficient statistics.
+    """Merge two NIW models without double-counting their evidence.
 
-    Equivalent to treating both models as observations from the same process:
-        kappa_new  = kappa1 + kappa2
-        mu_new     = precision-weighted mean
-        Lambda_new = combined scatter + between-mean correction
-        nu_new     = nu1 + nu2 - n  (floored at n+2; thesis eq. 5.5)
+    Every model updates from its birth on, so the older model has seen all
+    of the younger one's days: the evidence is the larger of the two, not
+    the sum (the FYP / thesis eq. 5.5 summed it).
+        kappa_new  = max(kappa1, kappa2)
+        nu_new     = max(nu1, nu2)
+        mu_new     = kappa-weighted mean
+        Sigma_new  = nu-weighted mean of Lambda_i / nu_i
+                     + kappa-weighted spread of the means (w1 w2 d d')
+        Lambda_new = nu_new * Sigma_new   (so Lambda_new / nu_new = Sigma_new)
         poss_new   = max(poss1, poss2)
+    The merged model still depends on the day of the merge. Merging is off
+    by default and abandoned as a method (2026-11-25, see
+    merge_ablation.ipynb); kept as an option.
     """
-    kappa_new = kappa1 + kappa2
-    mu_new = (kappa1 * mu1 + kappa2 * mu2) / kappa_new
-    d = mu1 - mu2
-    Lambda_new = (
-        Lambda1 + Lambda2 + (kappa1 * kappa2 / kappa_new) * np.outer(d, d)
-    )
-    nu_new = float(max(nu1 + nu2 - n, float(n + 2)))
+    kappa_new = max(kappa1, kappa2)
+    mu_new = (kappa1 * mu1 + kappa2 * mu2) / (kappa1 + kappa2)
+    nu_new = float(max(nu1, nu2))
+    w1 = kappa1 / (kappa1 + kappa2)
+    w2 = 1 - w1
+    v1 = nu1 / (nu1 + nu2)
+    v2 = 1 - v1
+    Sigma_new = (
+        v1 * Lambda1 / nu1
+        + v2 * Lambda2 / nu2
+        + w1 * w2 * np.outer(mu1 - mu2, mu1 - mu2)
+    )  # the new models covariance should be a weighted average of the two models covariance
+    # plus a correction term for the difference in means.
+    # the covariances are weighed with nu because thats the confidence around the sigmas, while kappa is the confidence around the means.
+
+    Lambda_new = nu_new * Sigma_new
     poss_new = float(max(poss1, poss2))
     return mu_new, kappa_new, Lambda_new, nu_new, poss_new
 
@@ -284,14 +300,14 @@ def _gaussian_hellinger_distance(
             * exp(-1/8 * (mu1-mu2)^T ((Sigma1+Sigma2)/2)^{-1} (mu1-mu2)).
 
     Returns the Hellinger distance H in [0, 1]. Both covariances get a
-    1e-10 ridge first. If a covariance is not positive definite, or the
+    1e-16 ridge first. If a covariance is not positive definite, or the
     result isn't finite, it is 1 (maximal distance), so such a pair is never
     merged.
     """
     Sigma1 = 0.5 * (Sigma1 + Sigma1.T)
     Sigma2 = 0.5 * (Sigma2 + Sigma2.T)
 
-    eps = 1e-10
+    eps = 1e-16
     n = Sigma1.shape[0]
     Sigma1 = Sigma1 + eps * np.eye(n, dtype=float)
     Sigma2 = Sigma2 + eps * np.eye(n, dtype=float)
@@ -482,7 +498,7 @@ def _aggregate_possibilistic_niw(
 
     `possibilities` are the (unnormalised) pooling weights of one weighting
     scheme (see _scheme_weights); they are normalised to sum to one here.
-    Lambda* gets a 1e-10 ridge.
+    Lambda* gets a 1e-16 ridge.
     """
     n_models = len(mus)
     if n_models == 0:
@@ -516,7 +532,7 @@ def _aggregate_possibilistic_niw(
 
     # symmetric exactly (A + A' is), so Sigma below is symmetric too
     Lambda_hat = 0.5 * (Lambda_hat + Lambda_hat.T)
-    Lambda_hat += 1e-10 * np.eye(n, dtype=float)
+    Lambda_hat += 1e-16 * np.eye(n, dtype=float)
     return mu_hat, _sigma_mode(Lambda_hat, weighted_nu_sum)
 
 

@@ -82,6 +82,14 @@
   a consistent pattern, not 20 independent results. Optional extra: 0.10 and
   0.224 runs (`--algorithms possibilistic --merge-threshold H`), picked up by
   the notebook automatically.
+  **2026-11-25: merging abandoned as a method.** The FYP merge double-counts
+  evidence (the older model has seen all the younger one's days). Max
+  evidence + blend (κ′, ν′ = max; κ-weighted mean; ν-weighted covariance plus
+  the spread of the means) removes that, but the merged model still depends
+  on the day of the merge; only "keep the older" doesn't, and that is just
+  pruning by similarity. `_merge_two_models` now uses max + blend; still off
+  by default, runs not redone. Reasons + toy example: conclusion cell of
+  `merge_ablation.ipynb`.
 
 - **Kan-Zhou:** the incomplete-beta parameters follow Kan & Zhou's own paper
   (eq. 66): B((N−1)/2, (T−N+1)/2) and exponent −(T−2)/2. Anderson & Cheng print
@@ -114,17 +122,6 @@
 - [ ] **CRSP daily data**, to match A&C. Later: there is already a lot of
   data to digest. `../datasets/crsp/` (downloaded March 2026) is out of date:
   re-download when starting.
-- [~] **Possibilistic merge double-counts evidence** (merging is off by
-  default; only matters if it comes back). `_merge_two_models` adds the
-  evidence, κ′ = κ₁ + κ₂ and ν′ = max(ν₁ + ν₂ − n, n + 2) (thesis eq. 5.5,
-  borrowed from the probabilistic inverse-Wishart), as if the two models had
-  seen different data. But every model updates from its birth onwards, so the
-  older one has seen all of the younger one's days: adding counts those days
-  twice. Likely why merging was over-confident in the ablation (Notes for the
-  paper). Possible fix: ν′ = max(ν₁, ν₂), κ′ = max(κ₁, κ₂) (the older model's
-  evidence), keeping the between-means term in Λ; also removes the jump to
-  n + 2 when two young models merge. Not done: it changes the FYP behaviour at
-  0.15 and would need the ablation re-run.
 - [~] **Necessity on GPU** (`device="cuda"`): untested (PyTorch not installed);
   GPU scoring is no longer planned.
 
@@ -135,3 +132,5 @@ Minor tidying (no effect on results; fix when next in those files):
 - [ ] `pipeline_wrapper.py` (~920 lines): run record (`config.json`, `run.log`, resume) into its own module; one driver for the real and simulated loops.
 - [ ] Rolling-window slice `iloc[t-w+1 : t+1]` written 5 times (historical, rolling, Jorion, Kan-Zhou, min-var): one helper.
 - [ ] Simulated CSVs read in two places with different column rules (pipeline: `Asset*`; Table 1: all but `Date`): one `simulated_datasets.load_sim`.
+- [ ] Daily turnover series: `average_turnover` only returns the mean, so `merge_ablation.ipynb` re-derives the daily series by hand for the DM test. Add `daily_turnover(weights) -> pd.Series` (make `average_turnover` its mean), add it to `evaluation_pipeline.SERIES_METRICS` so `turnover.csv` is written like `log_likelihood.csv`, and load it in the notebook with `load_series`. Existing run folders need `evaluation_pipeline` re-run.
+- [ ] One result type for the difference tests: `SharpeTestResult` and `MeanDifferenceTestResult` name the same fields differently (`sharpe_strategy`/`mean_a`, `outperforms`/`a_higher`, …), so `merge_ablation.ipynb` remaps each by hand. One `DifferenceTestResult` (value_a, value_b, difference, t, p, a_higher, b_higher, n_obs), shared t → p / flags helper, update `compare_to_benchmark` + the notebook; add tests for both (none exist), and `_newey_west_cov` against statsmodels `S_hac_simple(m_centred)/T` (statsmodels as a dev dependency only; matched to 4e-16 on 2026-11-25). On `post-fyp`, after the task list and research.
