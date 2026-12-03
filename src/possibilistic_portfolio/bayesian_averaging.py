@@ -32,6 +32,9 @@ run_core(returns_df, *, start, burn_in, ...)
     Input : returns_df — pd.DataFrame of shape (T, n), numeric excess returns.
     Output: the forecast dict (predictive.make_predictive):
         {"mu_hat": ndarray (T, n), "sigma_hat": ndarray (T, n, n), "index"}
+        With keep_mixture=True also "mixture": per row the pool behind the
+        pooled moments, (probs, mus, sigma_bars), for the robust rules
+        (robust.py, A&C eq. 19); in memory only, never saved.
 """
 
 from __future__ import annotations
@@ -214,22 +217,31 @@ def _log_marginal_likelihood(
     return log_likelihood
 
 
+def _sigma_bars(
+    kappas: list[float], Lambdas: list[np.ndarray], nus: list[float], n: int
+) -> np.ndarray:
+    """Each model's predictive covariance with the unknown mean (A&C eq. 12):
+    Sigma_bar_m = (1 + 1/kappa_m) Sigma_m, shape (M, n, n)."""
+    return np.array(
+        [
+            (1.0 + 1.0 / k) * _sigma_m(L, nu, n)
+            for k, L, nu in zip(kappas, Lambdas, nus, strict=True)
+        ]
+    )
+
+
 def _ba_moments(
     mus: list[np.ndarray],
-    kappas: list[float],
-    Lambdas: list[np.ndarray],
-    nus: list[float],
+    sigma_bars: np.ndarray,
     probs: np.ndarray,
     n: int,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """formulae from section 3.1"""
+    """Pooled mean and covariance of the mixture (A&C eqs. 10-11)."""
 
     mu_hat = sum((probs[m] * mus[m] for m in range(len(mus))), np.zeros(n))
     Sigma_hat = np.zeros((n, n))
     for m in range(len(mus)):
-        Sigma_m = _sigma_m(Lambdas[m], nus[m], n)
-        Sigma_bar = (1.0 + 1.0 / kappas[m]) * Sigma_m
-        Sigma_hat += probs[m] * (Sigma_bar + np.outer(mus[m], mus[m]))
+        Sigma_hat += probs[m] * (sigma_bars[m] + np.outer(mus[m], mus[m]))
     Sigma_hat -= np.outer(mu_hat, mu_hat)
     return mu_hat, Sigma_hat
 
@@ -303,6 +315,7 @@ def run_core(
     max_models: int | None = BAYESIAN_MAX_MODELS,
     prune_threshold: float = BAYESIAN_PRUNE_THRESHOLD,
     keep_newest: bool = KEEP_NEWEST,
+    keep_mixture: bool = False,
 ) -> dict:
     """Run probabilistic Bayesian model averaging over NIW models.
 
@@ -311,6 +324,7 @@ def run_core(
                 against burn_in here).
             burn_in — first rows used only to set the prior; must be
                 <= start and < T (raises otherwise).
+            keep_mixture — also return each row's pool (module docstring).
             Everything after returns_df is keyword-only; defaults: config.
     Output: the forecast {"mu_hat": (T, n), "sigma_hat": (T, n, n), "index"},
         NaN before burn_in (rows burn_in … start-1 are warm-up). Row t uses
@@ -321,6 +335,7 @@ def run_core(
 
     mu_hat_arr = np.full((T, n), np.nan)
     sigma_hat_arr = np.full((T, n, n), np.nan)
+    mixture: list | None = [None] * T if keep_mixture else None
 
     # mu is the mean for each model, kappa is the precision about the mean
     # Lambda is the scale parameter for the covariance matrix, and nu is the degrees of freedom.
@@ -364,13 +379,19 @@ def run_core(
             keep_newest=keep_newest,
         )
 
-        mu_hat, Sigma_hat = _ba_moments(mus, kappas, Lambdas, nus, probs, n)
+        sigma_bars = _sigma_bars(kappas, Lambdas, nus, n)
+        mu_hat, Sigma_hat = _ba_moments(mus, sigma_bars, probs, n)
         mu_hat_arr[t] = mu_hat
         sigma_hat_arr[t] = Sigma_hat
+        if mixture is not None:
+            mixture[t] = (probs.copy(), np.array(mus), sigma_bars)
 
         sum_R += R_t
         sum_R2 += R_t**2
-    return make_predictive(mu_hat_arr, sigma_hat_arr, returns_df.index)
+    forecast = make_predictive(mu_hat_arr, sigma_hat_arr, returns_df.index)
+    if mixture is not None:
+        forecast["mixture"] = mixture
+    return forecast
 
 
 def main() -> None:

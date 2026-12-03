@@ -142,7 +142,9 @@ def test_update_probs_survives_extreme_likelihoods():
 def test_ba_moments_are_mixture_moments():
     mus, kappas, Lams, nus = _niw_pool(*range(2))
     p = np.array([0.3, 0.7])
-    mu_hat, S_hat = ba._ba_moments(mus, kappas, Lams, nus, p, N)
+    mu_hat, S_hat = ba._ba_moments(
+        mus, ba._sigma_bars(kappas, Lams, nus, N), p, N
+    )
     covs = [
         (1 + 1 / k) * L / (nu - N - 1)
         for k, L, nu in zip(kappas, Lams, nus, strict=True)

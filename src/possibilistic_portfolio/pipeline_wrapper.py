@@ -20,8 +20,11 @@ Two kinds of algorithm, each in its own table with the settings it takes:
 ``WEIGHT_RULES`` (1/N, market, minimum variance) give weights directly;
 ``FORECASTERS`` give a forecast (predictive moments; possibilistic one per
 weighting scheme), and the pipeline turns every forecast into weights with
-each rule in ``PORTFOLIO_RULES`` (Markowitz unconstrained and long-only,
-weight_rules). ``ALGORITHMS`` is both tables, in run order.
+the rules of ``PORTFOLIO_RULES`` chosen by ``RunSettings.rules`` (Markowitz
+unconstrained and long-only by default, weight_rules; robust ones with a tau,
+robust.py). ``ALGORITHMS`` is both tables, in run order. What runs is
+``algorithms`` × ``rules``: e.g. ``--algorithms bayesian_averaging
+possibilistic --rules markowitz robust --tau 4`` computes nothing else.
 
 Run folders: ``output_dir`` is one run. It gets a ``config.json`` with the
 settings used, and one sub-folder per dataset. Past results are never
@@ -46,6 +49,8 @@ Command line (``--help`` for the options)::
         --out results_new --algorithms bayesian_averaging possibilistic
     uv run python -m possibilistic_portfolio.pipeline_wrapper --out results_new \
         --resume        # continue after a crash / Ctrl-C
+    uv run python -m possibilistic_portfolio.pipeline_wrapper --out results_new \
+        --algorithms bayesian_averaging --rules markowitz robust --tau 4
 """
 
 from __future__ import annotations
@@ -87,6 +92,7 @@ from possibilistic_portfolio.config import (
     NECESSITY_N_JOBS,
     NU_BANDWIDTH,
     PERIODS_UNTIL_INVESTMENT,
+    PORTFOLIO_RULE_NAMES,
     POSSIBILISTIC_MAX_MODELS,
     RESULTS_DIR,
     RF_PATH,
@@ -97,6 +103,7 @@ from possibilistic_portfolio.config import (
     SCALING_FACTOR,
     SIM_DATA_DIR,
     START_DATE,
+    TAU,
     THETA,
     USE_NECESSITY,
 )
@@ -105,6 +112,10 @@ from possibilistic_portfolio.data_input import (
     prepare_returns,
 )
 from possibilistic_portfolio.predictive import save_predictive
+from possibilistic_portfolio.robust import (
+    robust_long_only,
+    robust_unconstrained,
+)
 from possibilistic_portfolio.simulated_datasets import DGPS, sim_paths
 from possibilistic_portfolio.weight_rules import (
     equal_weights,
@@ -119,6 +130,9 @@ log = logging.getLogger("possibilistic_portfolio.pipeline_wrapper")
 
 
 # ── Settings and output types ────────────────────────────────────────────────
+
+# Names of the robust portfolio rules (PORTFOLIO_RULES; they need a tau)
+ROBUST_RULES = {"robust", "robust_longonly"}
 
 
 @dataclass(frozen=True)
@@ -144,6 +158,27 @@ class RunSettings:
     eta: float = NECESSITY_ETA
     device: str = NECESSITY_DEVICE
     n_jobs: int = NECESSITY_N_JOBS  # necessity workers on CPU
+    # portfolio rules applied to every forecast (names in PORTFOLIO_RULES);
+    # the robust ones need tau (model uncertainty aversion)
+    rules: tuple[str, ...] = PORTFOLIO_RULE_NAMES
+    tau: float | None = TAU
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "rules", tuple(self.rules))  # lists too
+        unknown = [r for r in self.rules if r not in PORTFOLIO_RULES]
+        if unknown:
+            raise ValueError(
+                f"Unknown rules {unknown}; available: {list(PORTFOLIO_RULES)}"
+            )
+        if self.robust and self.tau is None:
+            raise ValueError("the robust rules need tau (e.g. --tau 4)")
+        if self.tau is not None and self.tau <= 0:
+            raise ValueError(f"tau must be > 0, got {self.tau}")
+
+    @property
+    def robust(self) -> bool:
+        """Whether a robust rule runs (BMA then keeps its model pool)."""
+        return bool(ROBUST_RULES & set(self.rules))
 
     @property
     def start(self) -> int:
@@ -156,12 +191,14 @@ class RunSettings:
 class AlgorithmRun:
     """What one algorithm produces, by file prefix: forecasts (saved as
     ``<prefix>_predictive.npz``, plus ``<prefix>_<suffix>.csv`` for every
-    rule in PORTFOLIO_RULES), weights of a weight-only rule (saved as
-    ``<prefix>_weights.csv``), and extra tables (saved as ``<stem>.csv``)."""
+    selected rule in PORTFOLIO_RULES), weights of a weight-only rule (saved
+    as ``<prefix>_weights.csv``), and extra tables (saved as
+    ``<stem>.csv``). ``robust=False``: the robust rules skip its forecasts."""
 
     forecasts: dict[str, dict] = field(default_factory=dict)
     weights: dict[str, pd.DataFrame] = field(default_factory=dict)
     tables: dict[str, pd.DataFrame] = field(default_factory=dict)
+    robust: bool = True
 
 
 class AlgorithmsFailed(RuntimeError):
@@ -224,6 +261,7 @@ FORECASTERS: dict[
             "max_models": s.bayesian_max_models,
             "prune_threshold": s.bayesian_prune_threshold,
             "keep_newest": s.keep_newest,
+            "keep_mixture": s.robust,  # robust BMA uses the pool (A&C 5.2)
         },
     ),
     "possibilistic": (
@@ -247,12 +285,40 @@ FORECASTERS: dict[
 # Every algorithm, in run order (weight-only rules first).
 ALGORITHMS = {**WEIGHT_RULES, **FORECASTERS}
 
-# Applied to every forecast: file suffix -> rule (forecast, returns_df, *,
-# start, theta) -> weights. theta (risk aversion) is only used here.
-PORTFOLIO_RULES: dict[str, Callable[..., pd.DataFrame]] = {
-    "weights": markowitz_unconstrained,
-    "longonly_weights": markowitz_long_only,
+# Applied to every forecast: name -> (file suffix, rule, the settings it takes
+# besides `start`). Each rule is (forecast, returns_df, start, ...) -> weights;
+# theta (risk aversion) and tau are only used here. RunSettings.rules picks
+# which run (--rules). The robust rules take a forecast's model pool when it
+# carries one (BMA: A&C 5.2), else one normal (A&C 6.8).
+PORTFOLIO_RULES: dict[
+    str,
+    tuple[str, Callable[..., pd.DataFrame], Callable[[RunSettings], dict]],
+] = {
+    "markowitz": (
+        "weights",
+        markowitz_unconstrained,
+        lambda s: {"theta": s.theta},
+    ),
+    "markowitz_longonly": (
+        "longonly_weights",
+        markowitz_long_only,
+        lambda s: {"theta": s.theta},
+    ),
+    "robust": (
+        "robust_weights",
+        robust_unconstrained,
+        lambda s: {"theta": s.theta, "tau": s.tau},
+    ),
+    "robust_longonly": (
+        "robust_longonly_weights",
+        robust_long_only,
+        lambda s: {"theta": s.theta, "tau": s.tau},
+    ),
 }
+
+# Algorithms whose forecasts the robust rules skip: carrying robustness over
+# to possibility theory is still an open question (TOOLING_TODO item 4).
+NO_ROBUST = {"possibilistic"}
 
 
 def _run_algorithm(
@@ -272,8 +338,9 @@ def _run_algorithm(
         return AlgorithmRun(
             forecasts={f"possibilistic_{s}": f for s, f in forecasts.items()},
             tables={"possibilistic_diagnostics": diag_df},
+            robust=name not in NO_ROBUST,
         )
-    return AlgorithmRun(forecasts={name: result})
+    return AlgorithmRun(forecasts={name: result}, robust=name not in NO_ROBUST)
 
 
 def _select_algorithms(algorithms: Sequence[str] | None) -> list[str]:
@@ -327,7 +394,11 @@ def record_run_config(
     """
     output_dir = Path(output_dir)
     path = output_dir / "config.json"
-    current = {**asdict(settings), "start": settings.start}
+    # through JSON, so it compares equal to what config.json holds (tuples
+    # come back as lists)
+    current = json.loads(
+        json.dumps({**asdict(settings), "start": settings.start})
+    )
     config: dict[str, Any] = {
         "SCALING_FACTOR": SCALING_FACTOR,
         "settings": current,
@@ -571,15 +642,22 @@ def _save_run(
 ) -> None:
     """Save one algorithm's outputs into the dataset folder: weights of a
     weight-only rule; each forecast (``<prefix>_predictive.npz``) and the
-    weights of every rule in PORTFOLIO_RULES applied to it; tables. CSVs are
-    indexed like the returns."""
+    weights of every rule in ``settings.rules`` applied to it (the robust
+    ones skipped for ``run.robust=False``); tables. CSVs are indexed like
+    the returns."""
     for prefix, weights in run.weights.items():
         weights.to_csv(folder / f"{prefix}_weights.csv")
     for prefix, forecast in run.forecasts.items():
         save_predictive(folder, prefix, forecast)
-        for suffix, rule in PORTFOLIO_RULES.items():
+        for name in settings.rules:
+            if name in ROBUST_RULES and not run.robust:
+                continue
+            suffix, rule, settings_for = PORTFOLIO_RULES[name]
             weights = rule(
-                forecast, returns_df, start=settings.start, theta=settings.theta
+                forecast,
+                returns_df,
+                start=settings.start,
+                **settings_for(settings),
             )
             weights.to_csv(folder / f"{prefix}_{suffix}.csv")
     for stem, table in run.tables.items():
@@ -914,6 +992,23 @@ def _cli() -> None:
         help="possibilistic: merge models whose Hellinger distance is below "
         "H (default: no merging; the FYP used 0.15)",
     )
+    parser.add_argument(
+        "--rules",
+        nargs="+",
+        choices=list(PORTFOLIO_RULES),
+        metavar="RULE",
+        help="portfolio rules applied to every forecast (default: "
+        f"{' '.join(PORTFOLIO_RULE_NAMES)}): {', '.join(PORTFOLIO_RULES)}; "
+        "the robust ones need --tau",
+    )
+    parser.add_argument(
+        "--tau",
+        type=float,
+        default=TAU,
+        metavar="TAU",
+        help="model uncertainty aversion of the robust rules (Anderson & "
+        "Cheng use 4)",
+    )
     args = parser.parse_args()
     run = main_simulated if args.simulated else main
     run(
@@ -921,6 +1016,8 @@ def _cli() -> None:
         settings=RunSettings(
             necessity=args.necessity or USE_NECESSITY,
             merge_threshold=args.merge_threshold,
+            rules=tuple(args.rules or PORTFOLIO_RULE_NAMES),
+            tau=args.tau,
         ),
         algorithms=args.algorithms or RUN_ALGORITHMS,
         resume=args.resume,

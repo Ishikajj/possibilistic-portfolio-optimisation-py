@@ -29,6 +29,7 @@ from possibilistic_portfolio import bayesian_averaging as ba
 from possibilistic_portfolio import evaluation_pipeline as ev
 from possibilistic_portfolio import pipeline_wrapper as pw
 from possibilistic_portfolio import possibilistic_bayesian as pb
+from possibilistic_portfolio import robust
 from possibilistic_portfolio import weight_rules as wr
 
 T, N = 150, 3
@@ -86,7 +87,16 @@ ALGOS = {
         _with_weights(ba.run_core(r, burn_in=BURN, start=START), r)
     ],
     "possibilistic": _possibilistic,
+    "bayesian_averaging robust": lambda r: [_robust_bma(r)],
 }
+
+
+def _robust_bma(r):
+    """BMA with its model pool and A&C's robust weights (5.2)."""
+    f = ba.run_core(r, burn_in=BURN, start=START, keep_mixture=True)
+    return f, robust.robust_unconstrained(f, r, start=START, tau=4.0)
+
+
 IGNORE_RETURNS = {"equal_weight", "market_weight"}
 
 
@@ -132,7 +142,8 @@ def test_uses_return_at_t(name, returns):
 
 
 def _run_and_collect(data: pd.DataFrame, output_dir) -> dict[str, pd.DataFrame]:
-    """Run pipeline + evaluation; every row-level output, indexed by date."""
+    """Run pipeline + evaluation with every portfolio rule (robust ones
+    too); every row-level output, indexed by date."""
     folder = pw.calculate_all_functions_perdatasets(
         data,
         "ds",
@@ -142,6 +153,8 @@ def _run_and_collect(data: pd.DataFrame, output_dir) -> dict[str, pd.DataFrame]:
             possibilistic_max_models=8,
             rolling_window_long=20,
             rolling_window_short=10,
+            rules=tuple(pw.PORTFOLIO_RULES),
+            tau=4.0,
         ),
         output_dir=output_dir,
     )

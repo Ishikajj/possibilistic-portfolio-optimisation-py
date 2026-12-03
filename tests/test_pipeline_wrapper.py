@@ -696,3 +696,99 @@ def test_cli_merge_threshold(monkeypatch, argv, merge_threshold):
     monkeypatch.setattr("sys.argv", ["pipeline_wrapper", *argv])
     pw._cli()
     assert calls[0]["settings"].merge_threshold == merge_threshold
+
+
+# --- portfolio rules: which run, robust ones (robust.py) -------------------
+
+
+def test_settings_check_the_rules():
+    with pytest.raises(ValueError, match="Unknown rules"):
+        pw.RunSettings(rules=("markowitz", "kelly"))
+    with pytest.raises(ValueError, match="need tau"):
+        pw.RunSettings(rules=("robust",))
+    with pytest.raises(ValueError, match="tau must be > 0"):
+        pw.RunSettings(rules=("robust",), tau=0.0)
+    assert not pw.RunSettings().robust
+    assert pw.RunSettings(rules=("robust_longonly",), tau=4.0).robust
+
+
+def test_rules_select_what_is_computed(tmp_path):
+    """algorithms x rules: BMA and possibilistic, unconstrained and robust,
+    nothing else. Robust skips possibilistic (open question); robust BMA
+    uses its model pool (A&C 5.2)."""
+    rng = np.random.default_rng(0)
+    data = pd.DataFrame(
+        rng.normal(0.0005, 0.01, (90, 3)), columns=["P1", "P2", "P3"]
+    )
+    settings = dataclasses.replace(
+        SMALL, rules=("markowitz", "robust"), tau=4.0
+    )
+    folder = pw.calculate_all_functions_perdatasets(
+        data,
+        "ds",
+        settings=settings,
+        algorithms=["bayesian_averaging", "possibilistic"],
+        output_dir=tmp_path,
+    )
+    assert {p.name for p in folder.iterdir()} == {
+        "returns.csv",
+        "bayesian_averaging_predictive.npz",
+        "bayesian_averaging_weights.csv",
+        "bayesian_averaging_robust_weights.csv",
+        "possibilistic_plain_predictive.npz",
+        "possibilistic_plain_weights.csv",
+        "possibilistic_diagnostics.csv",
+    }
+    robust_w = pd.read_csv(
+        folder / "bayesian_averaging_robust_weights.csv", index_col=0
+    )
+    assert robust_w.iloc[settings.start : -1].notna().all().all()
+    # the evaluation picks the new strategy up like any other
+    ev.run_evaluation(folder, rf_series=None, rolling_window=10)
+    scalars = pd.read_csv(folder / "scalars.csv", index_col=0)
+    assert "bayesian_averaging_robust" in scalars.index
+
+
+def test_bma_gets_its_pool_only_for_robust_rules():
+    takes = pw.ALGORITHMS["bayesian_averaging"][1]
+    assert takes(pw.RunSettings())["keep_mixture"] is False
+    assert takes(pw.RunSettings(rules=("robust",), tau=4.0))["keep_mixture"]
+
+
+def test_resume_with_other_rules_is_refused(recorder, tmp_path):
+    """Rules are run settings: a run folder made with other rules raises,
+    instead of a resume silently skipping the new rules."""
+    out = tmp_path / "out"
+    files = [_sim_files(tmp_path, "iid")]
+    pw.call_all_simulated_datasets(tmp_path, files, output_dir=out)
+    with pytest.raises(ValueError, match="other settings"):
+        pw.call_all_simulated_datasets(
+            tmp_path,
+            files,
+            output_dir=out,
+            settings=pw.RunSettings(rules=("markowitz", "robust"), tau=4.0),
+            resume=True,
+        )
+    saved = json.loads((out / "config.json").read_text())["settings"]
+    assert saved["rules"] == ["markowitz", "markowitz_longonly"]
+    assert saved["tau"] is None
+
+
+@pytest.mark.parametrize(
+    ("argv", "rules", "tau"),
+    [
+        ([], ("markowitz", "markowitz_longonly"), None),
+        (
+            ["--rules", "markowitz", "robust", "--tau", "4"],
+            ("markowitz", "robust"),
+            4.0,
+        ),
+    ],
+)
+def test_cli_rules_and_tau(monkeypatch, argv, rules, tau):
+    calls = []
+    monkeypatch.setattr(pw, "main", lambda *a, **k: calls.append(k))
+    monkeypatch.setattr("sys.argv", ["pipeline_wrapper", *argv])
+    pw._cli()
+    assert calls[0]["settings"].rules == rules
+    assert calls[0]["settings"].tau == tau

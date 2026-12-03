@@ -85,6 +85,15 @@ NECESSITY_ETA = 1.0  # exponential weighting decay
 NECESSITY_DEVICE = "cpu"  # "cuda" needs PyTorch
 NECESSITY_N_JOBS = 6  # joblib workers on CPU
 
+# Portfolio rules applied to every forecast (pipeline_wrapper.PORTFOLIO_RULES;
+# --rules): "markowitz", "markowitz_longonly", "robust", "robust_longonly".
+# The robust ones (robust.py, Anderson & Cheng 2016 Section 5) are optional,
+# off by default (slow: one optimisation per date) and need TAU, the model
+# uncertainty aversion (A&C's main results use 4). Not applied to
+# possibilistic forecasts (open question, TOOLING_TODO item 4).
+PORTFOLIO_RULE_NAMES: tuple[str, ...] = ("markowitz", "markowitz_longonly")
+TAU: float | None = None
+
 # Scaling of the evaluation metrics (evaluation_pipeline): 1 = daily, as in
 # Anderson & Cheng (2016); 252 = annualised (Sharpe × √252, turnover × 252).
 SCALING_FACTOR = 1

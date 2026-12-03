@@ -12,7 +12,10 @@ Markowitz, from a forecast (mu_hat, sigma_hat):
   markowitz_long_only       — SLSQP: max mu'w - (theta/2) w' Sigma w,
                               sum(w) = 1, w >= 0
   markowitz_step, markowitz_step_long_only — one time step
-  compute_weights_array     — the loop over time shared by both
+  compute_weights_array     — the loop over time shared by every forecast
+                              rule (also the robust ones, robust.py)
+  weights_from_forecast     — checks + that loop + DataFrame: what every
+                              forecast rule's entry point calls
 
 Weight-only rules, from the returns (no forecast):
   equal_weights             — 1/N
@@ -29,6 +32,8 @@ only), start and theta (risk aversion).
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable
 
 import numpy as np
 import pandas as pd
@@ -102,51 +107,59 @@ def markowitz_step_long_only(
     return result.x if result.success else np.full(n, np.nan)
 
 
+# One date's weights: (row t, the previous row's weights) -> weights.
+Step = Callable[[int, np.ndarray], np.ndarray]
+
+
 def compute_weights_array(
-    mu_hat: np.ndarray,
-    sigma_hat: np.ndarray,
-    start: int,
-    theta: float,
-    long_only: bool = False,
+    mu_hat: np.ndarray, start: int, step: Step, source: str
 ) -> np.ndarray:
-    """Compute weights array across time.
+    """Weights across time, one `step` per row (every forecast rule).
 
-    Rows from start to T-2 are filled; the last
-    row has no following return to invest in. Rows with NaN mu are skipped.
-    Long-only warm-starts each step from the previous successful solution.
-
-    Rows that can't be computed (singular Sigma, long-only
-    optimiser failure) are left NaN, with one warning giving the counts.
+    Rows from start to T-2 are filled; the last row has no following return
+    to invest in. Rows with NaN mu are skipped. `step` gets the previous
+    successful weights as its starting point (1/N at first; the optimisers
+    warm-start from it). Rows that can't be computed (singular Sigma: the
+    step raises LinAlgError; optimiser failure: it returns NaN) are left NaN,
+    with one warning from `source` giving the counts.
     """
-    if theta <= 0:
-        raise ValueError(f"theta (risk aversion) must be > 0, got {theta}")
-
     T, n = mu_hat.shape
     weights = np.full((T, n), np.nan)
-    w_prev = np.ones(n) / n  # long-only starting point
+    w_prev = np.ones(n) / n
     skipped = {"singular Sigma": 0, "optimiser failed": 0}
 
     for t in range(start, T - 1):
         if np.isnan(mu_hat[t]).any():
             continue
-        if long_only:
-            w = markowitz_step_long_only(
-                mu_hat[t], sigma_hat[t], theta, w0=w_prev
-            )
-            if np.isnan(w).any():
-                skipped["optimiser failed"] += 1
-                continue  # keep w_prev so the next start is still sensible
-            weights[t] = w_prev = w
-        else:
-            try:
-                weights[t] = markowitz_step(mu_hat[t], sigma_hat[t], theta)
-            except np.linalg.LinAlgError:
-                skipped["singular Sigma"] += 1
+        try:
+            w = step(t, w_prev)
+        except np.linalg.LinAlgError:
+            skipped["singular Sigma"] += 1
+            continue
+        if np.isnan(w).any():
+            skipped["optimiser failed"] += 1
+            continue  # keep w_prev so the next start is still sensible
+        weights[t] = w_prev = w
 
-    warn_nan_rows(
-        "markowitz", skipped, max(T - 1 - start, 0), "investable rows"
-    )
+    warn_nan_rows(source, skipped, max(T - 1 - start, 0), "investable rows")
     return weights
+
+
+def weights_from_forecast(
+    forecast: dict,
+    returns_df: pd.DataFrame,
+    start: int,
+    theta: float,
+    step: Step,
+    source: str,
+) -> pd.DataFrame:
+    """A forecast rule's weights as a DataFrame like the returns: checks
+    theta and the forecast's index, then runs `step` on every row."""
+    if theta <= 0:
+        raise ValueError(f"theta (risk aversion) must be > 0, got {theta}")
+    check_aligned(forecast, returns_df.index)
+    weights = compute_weights_array(forecast["mu_hat"], start, step, source)
+    return _weights_frame(weights, returns_df)
 
 
 def markowitz_long_only(
@@ -155,19 +168,18 @@ def markowitz_long_only(
     start: int,
     theta: float = THETA,
 ) -> pd.DataFrame:
-    """Full pipeline: extract → long-only optimise → return DataFrame."""
-    check_aligned(mu_sigma_dict, returns_df.index)
-    mu_hat, sigma_hat = mu_sigma_dict["mu_hat"], mu_sigma_dict["sigma_hat"]
-
-    weights_array = compute_weights_array(
-        mu_hat=mu_hat,
-        sigma_hat=sigma_hat,
-        start=start,
-        theta=theta,
-        long_only=True,
+    """Long-only Markowitz weights of a forecast (SLSQP, warm-started)."""
+    mu, sigma = mu_sigma_dict["mu_hat"], mu_sigma_dict["sigma_hat"]
+    return weights_from_forecast(
+        mu_sigma_dict,
+        returns_df,
+        start,
+        theta,
+        lambda t, w_prev: markowitz_step_long_only(
+            mu[t], sigma[t], theta, w0=w_prev
+        ),
+        "markowitz",
     )
-
-    return _weights_frame(weights_array, returns_df)
 
 
 def markowitz_unconstrained(
@@ -176,18 +188,16 @@ def markowitz_unconstrained(
     start: int,
     theta: float = THETA,
 ) -> pd.DataFrame:
-    """Full pipeline: extract → compute → return DataFrame."""
-    check_aligned(mu_sigma_dict, returns_df.index)
-    mu_hat, sigma_hat = mu_sigma_dict["mu_hat"], mu_sigma_dict["sigma_hat"]
-
-    weights_array = compute_weights_array(
-        mu_hat=mu_hat,
-        sigma_hat=sigma_hat,
-        start=start,
-        theta=theta,
+    """Unconstrained Markowitz weights of a forecast (closed form)."""
+    mu, sigma = mu_sigma_dict["mu_hat"], mu_sigma_dict["sigma_hat"]
+    return weights_from_forecast(
+        mu_sigma_dict,
+        returns_df,
+        start,
+        theta,
+        lambda t, w_prev: markowitz_step(mu[t], sigma[t], theta),
+        "markowitz",
     )
-
-    return _weights_frame(weights_array, returns_df)
 
 
 # ── Weight-only rules (from the returns) ─────────────────────────────────────
