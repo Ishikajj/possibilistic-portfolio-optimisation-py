@@ -27,13 +27,32 @@
    ties) and pruning keeps the newest; simulated returns are ~3× more volatile
    (daily sd ≈ 0.03 vs 0.01). May also drive possibilistic's lower turnover and
    smoother means in general.
-3. [ ] **Model drift after ~12,000 periods** (branch `research/model-drift`):
-   appears inherent (not tied to a time period) after about 12,000 periods;
-   find out why. First step: rolling Sharpe (and other rolling metrics) across
-   the 20 real and 6 simulated datasets. Sharpe showed strong decay earlier:
+3. [ ] **Model drift: Sharpe decay** (branch `research/model-drift`, notebook
+   `research/model_drift/model_drift.ipynb`). Start-date test (notebook §7,
+   2026-12-04): the decline follows the calendar (from about 2000), not time
+   since the run starts; on the same dates the Sharpe is the same whatever the
+   start date, so plain alpha decay rather than a period-invariant problem
+   with the model. Open: what changed around 2000.
+   Earlier step: rolling Sharpe (and other rolling metrics) across the 20
+   real and 6 simulated datasets. Sharpe showed strong decay earlier:
    bad predictives or alpha decay? Per dataset folder there are
    `rolling_sharpe.csv`, `log_likelihood.csv` and `mahalanobis.csv`; a rolling
    log-likelihood / Mahalanobis next to the rolling Sharpe separates the two.
+   Cross-dataset plot (`analysis.ipynb`, real data): rolling Sharpe (252 d)
+   decays from ≈ 6–9 to ≈ 0–2 by day ~6,000 for both BMA and possibilistic,
+   while 21-day rolling log-likelihood / Mahalanobis stay flat apart from
+   crisis spikes (1987, 2000–01, 2008, 2020) → points to alpha decay rather
+   than worse density forecasts. Caveat: log-likelihood / Mahalanobis are
+   dominated by Σ, so the mean forecasts aren't checked by them. On real data
+   all datasets start in 1980, so period count and calendar time coincide.
+   Hypothesis (A&C §8.1, from the §8 reading): A&C pick τ and the prior rule π
+   each day by full-history in-sample CEQ (sample mean − θ/2 × sample variance
+   of each candidate's realised returns since the start, all returns weighted
+   equally). With the alpha decay above, that ranking is set mostly by the
+   early high-Sharpe years (one year ≈ 1% of ~20,000 daily returns), so
+   A&C-style selection would stay locked on settings that suited the early
+   environment. Tested with our forecasters as candidates (notebook §1–6): it
+   locks in, but costs nothing; rerun with robust BA's τ grid (item 4).
 4. [ ] **Anderson & Cheng eqs. 15–21: robust Bayesian averaging under
    possibility** (branch `research/ac-integral`; core of a future paper). A&C's
    main results: understand the integrals and the method; work out what
@@ -42,6 +61,15 @@
    under possibility).
    Theory, hypotheses and tests go in the branch's notebook (A&C eqs. 15–21
    checked, possibilistic version via Hieu et al. 2025 eq. (1): drafted).
+   Implementation (probabilistic side): `robust.py` = A&C eqs. (18), (20),
+   (21) as a portfolio rule; BMA with its model mixture (§5.2), the other
+   forecasters as one normal (§6.8). Off by default (`RunSettings(tau=…)`,
+   `--tau`); `--rules` picks the portfolio rules, so only the strategies
+   asked for are computed.
+   To ponder before any code: does robustness carry over to possibilistic?
+   The single-normal rule on possibilistic's pooled forecast would treat a
+   possibility-weighted pool as a probability distribution; the sup form
+   (notebook §3) is the candidate. Robust possibilistic left out until then.
 5. [ ] **Jorion Bayes-Stein and Kan-Zhou in depth** (idea, no branch or
    hypothesis yet; core of a future paper with item 4). Understand both
    procedures and the prof's remark that shrinkage methods are more applicable
@@ -107,6 +135,10 @@
   lowest-ranked kept model, not the youngest): no effect on real data — on the
   full 10 Industry VW run, with the possibilistic pool at its cap of 100 almost
   every step, old and new rule give identical forecasts.
+- **Report §4.4.2 notation (eqs. 4.19–4.27):** the shorthand sets μ₀ = μ_{m,t−1}
+  but leaves κ, ∆, ν unsubscripted for the t−1 values, while unsubscripted μ, Σ
+  are the true parameters. Use subscript 0 throughout (κ₀, ∆₀, ν₀) and 1 for the
+  updated values (∆₁ = ∆_{m,t}, ν₁ = ν_{m,t}), as in the A&C eq. (8) note.
 
 ## Open
 

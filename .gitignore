@@ -37,3 +37,6 @@ figures/
 # snapshot references (tests/snapshots/*.npz, covered by *.npz above): regenerate with
 # tests/snapshots/make_snapshots.py (~30 s bypassed, ~80 min real necessity)
 # and tests/snapshots/necessity_baseline.py (~5 min)
+
+# source papers (copies, not versioned)
+papers/
