@@ -100,12 +100,12 @@ Settings with a flag (`--necessity`, `--merge-threshold`, `--algorithms`) go on 
 | Notebook | What it shows | Reads | Needs step 4 |
 |---|---|---|---|
 | `analysis.ipynb` | Main results: theory overview, predictive performance, portfolio outcomes. **Best entry point.** | `results_2026-11-20` | yes |
-| `transaction_costs.ipynb` | Net-of-cost Sharpe / CEQ, break-even and cross-over costs | `results_2026-11-20` | no |
-| `alpha_decay.ipynb` | Why every strategy's Sharpe ratio falls after 2000 | `results_2026-11-20` | no |
-| `predictive_diagnostics.ipynb` | Predicted means and variances per dataset | `results_2026-11-20` | yes |
-| `merge_ablation.ipynb` | Merging on vs off (why it's off by default) | `results_2026-11-19`, `results_merge0.10`, `results_merge0.15` | yes |
+| `research/transaction_costs/transaction_costs.ipynb` | Net-of-cost Sharpe / CEQ, break-even and cross-over costs | `results_2026-11-20` | no |
+| `research/alpha_decay/alpha_decay.ipynb` | Why every strategy's Sharpe ratio falls after 2000 | `results_2026-11-20` | no |
+| `research/predictive_diagnostics/predictive_diagnostics.ipynb` | Predicted means and variances per dataset | `results_2026-11-20` | yes |
+| `research/merge_ablation/merge_ablation.ipynb` | Merging on vs off (why it's off by default) | `results_2026-11-19`, `results_merge0.10`, `results_merge0.15` | yes |
 
-Each notebook names its run folder in the first code cell (`RESULTS_DIR` / `RUN`); change that line to read another run.
+`analysis.ipynb` is at the top of the repo; the other notebooks are in `research/<topic>/`, one folder per question. Each notebook names its run folder in the first code cell (`RESULTS_DIR` / `RUN`); change that line to read another run.
 
 **In VS Code:** open the notebook, click **Select Kernel** (top right) → **Python Environments** → **`.venv` (Python 3.13)**, the one inside `dev/`. Then **Run All**.
 - Don't select the system Python, Homebrew, conda/base or "Existing Jupyter Server": they don't have the package installed, and imports fail.
@@ -114,7 +114,7 @@ Each notebook names its run folder in the first code cell (`RESULTS_DIR` / `RUN`
 **From the terminal** (runs every cell and saves the outputs into the notebook):
 
 ```bash
-uv run --with nbconvert jupyter nbconvert --to notebook --execute --inplace transaction_costs.ipynb
+uv run --with nbconvert jupyter nbconvert --to notebook --execute --inplace research/transaction_costs/transaction_costs.ipynb
 ```
 
 `--with nbconvert` adds nbconvert for this one command without adding it to the project.
@@ -141,7 +141,7 @@ uv run --with nbconvert jupyter nbconvert --to notebook --execute --inplace tran
 | `portfolio_evaluation_functions.py` | Sharpe, rolling Sharpe, portfolio returns, certainty equivalent |
 | `distribution_evaluation_functions.py` | Log-likelihood and Mahalanobis distance of the realised returns under each forecast (scored as a Gaussian) |
 | `predictive.py` | The forecast format every algorithm returns and its file format; timing convention |
-| `predictive_diagnostics.ipynb` | Exploratory file for result synthesis |
+| `research/predictive_diagnostics/predictive_diagnostics.ipynb` | Exploratory file for result synthesis |
 
 ### Pipeline
 

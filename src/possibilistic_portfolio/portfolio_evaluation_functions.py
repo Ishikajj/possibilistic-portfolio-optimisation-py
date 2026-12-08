@@ -8,7 +8,8 @@ turnover × 252). The pipeline passes ``config.SCALING_FACTOR``.
 Transaction costs: the return metrics take ``cost``, a proportional cost per
 unit of weight traded (5e-4 = 5 bps; default 0 = no costs). The trade made
 at t (turnover at t) is paid out of the return at t+1, together with the
-return w_t earns; see ``portfolio_returns``.
+return w_t earns; see ``portfolio_returns``. Simplifications: one-way cost,
+first purchase free, no drift between days, no shorting or margin fees.
 
 portfolio_returns       — return series implied by weights and returns, net of costs.
 calculate_sharpe_ratio  — scalar Sharpe, optionally annualised.

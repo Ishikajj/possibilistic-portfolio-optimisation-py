@@ -75,6 +75,15 @@
    procedures and the prof's remark that shrinkage methods are more applicable
    in the possibility setting than in the probability setting: why? Find more
    literature. Goal: see how they could augment the possibilistic strategy.
+6. [ ] **Cost-aware portfolio rules** (idea, no branch yet). Now every forecast
+   goes to Markowitz, which ignores costs; costs are only charged afterwards
+   (`transaction_costs.ipynb`). DeMiguel, Martín-Utrera & Nogales (2015, JFQA,
+   "Parameter uncertainty in multiperiod portfolio optimization with transaction
+   costs"): with costs, trade only partway to the target; partial trading acts
+   as shrinkage against estimation error. Question: does possibilistic's net-of-
+   cost lead over BMA survive when both use a cost-aware rule (e.g. partial
+   rebalancing towards the Markowitz target)? If BMA closes the gap, the lead is
+   the trading rule's, not possibility theory's. A new rule in PORTFOLIO_RULES.
 
 ## Notes for the paper
 
@@ -147,6 +156,18 @@
   Unconstrained results don't depend on it (only τ/θ matters). Matching A&C long-only:
   θ = 100, τ = 400. Affects every long-only result so far (robust or not); rerun after
   the email to the prof.
+- [ ] **`research/transaction_costs/transaction_costs.ipynb` reads as a display of charts.**
+  Too long, little analysis: no leads or interpretation between the figures. Each section
+  should open with its question and end with what it shows; §7 should carry the argument;
+  cut what feeds no finding (e.g. unconstrained CEQ, dominated by leverage). §6 (robust
+  rules + costs) is empty: it needs `results_robust_tau4`, made only on `research/ac-integral`.
+- [ ] **Costs: measure trades from drifted weights** (DeMiguel, Garlappi & Uppal 2009).
+  Now the trade at t is |w_t − w_{t−1}| from yesterday's *target* weights
+  (`portfolio_evaluation_functions.daily_turnover`). DGU trade from the drifted weights
+  w⁺ = w_{t−1} ⊙ (1 + R_t) / (1 + w_{t−1}ᵀR_t) (total returns, incl. RF). Small for daily
+  rebalancing. Long-only first: unconstrained at 50–300× leverage, 1 + wᵀR can reach or cross 0.
+  Change `daily_turnover` itself so `average_turnover` and the costs stay consistent; changes
+  scalars.csv turnover → regenerate the snapshot reference.
 - [ ] **Simulated datasets: settings for the extension** (to be regenerated with
   new settings; changing them means changing tests). Includes A&C's design:
   41 datasets per DGP, results averaged (less noisy than our one path per DGP).
