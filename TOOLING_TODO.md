@@ -158,6 +158,16 @@
   re-download when starting.
 - [~] **Necessity on GPU** (`device="cuda"`): untested (PyTorch not installed);
   GPU scoring is no longer planned.
+- [ ] **`--jobs K`: datasets in parallel** (joblib over `_run_dataset` in
+  `call_all_datasets` / the simulated loop). Datasets are independent; inside
+  a dataset the robust rules are chained (each day starts from the previous
+  weights), and `RunSettings.n_jobs` only parallelises necessity. Needs a
+  file lock (`fcntl.flock`) around `_update_run_call`'s read-modify-write of
+  `config.json`, the `run.log` handler set up in each worker, and `--jobs`
+  kept out of the run settings so `--resume` still works. One test: `jobs=2`
+  gives the same files and config.json entries as `jobs=1`. Timing
+  (2026-12-08, 8 cores / 8 GB): all forecasters × 4 rules ≈ 7–10 min per
+  dataset, ~3 h for the 20 real ones; K = 4 → ~45–60 min.
 
 Minor tidying (no effect on results; fix when next in those files):
 - [ ] One list of French files: `config.FRENCH_PORTFOLIO_FILES` and `table1_summary_stats.PORTFOLIO_CONFIGS` (+ its own `START`/`END`, duplicating `config.START_DATE`/`END_DATE`) can drift apart.
