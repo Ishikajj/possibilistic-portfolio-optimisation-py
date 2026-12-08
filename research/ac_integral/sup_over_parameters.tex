@@ -1,0 +1,140 @@
+% Potential idea (2026-12-08), to discuss with the professor. NOT adopted:
+% nothing in the code or in ac_integral.ipynb uses it yet.
+% Rendered version of Sections 2-5: https://claude.ai/artifact/WFQeLzpsCfaCzrPhVUxPcr (private)
+\documentclass[11pt]{article}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,booktabs}
+
+\newcommand{\E}{\mathbb E}
+\newcommand{\Ebar}{\bar{\mathbb E}}
+\newcommand{\KL}{\mathrm{KL}}
+
+\title{A possibilistic robust rule for the geometric pool:\\ a sup over the fused model's parameters}
+\author{Potential idea, research/ac-integral, 2026-12-08 (to discuss; not adopted)}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section*{Status}
+An idea, not a decision. The derivation in Section~4 was checked numerically (Section~6).
+Open: whether the extension of Hieu et al.'s eq.~(1) to expectations is justified, and the sup over
+$\Sigma$ (Section~7). Context: \texttt{ac\_integral.ipynb} Sections~3--4 (the sup over \emph{models}) and~8
+(the one-normal baseline on real data).
+
+\section{Why parameters, not models}
+The possibilistic forecast combines the models' NIW possibility functions by a weighted product
+(\texttt{\_aggregate\_possibilistic\_niw}): \emph{conjunctive} fusion, keeping the information the models share.
+The sup over models (notebook Section~3) is \emph{disjunctive} fusion: one model is right, we do not know which.
+We keep the product (decision 2026-12-08). The fused forecast is then one NIW possibility function
+$\pi(\mu,\Sigma)$ with parameters $(\mu_0,\kappa,\Lambda,\nu)$; what is fixed but unknown is
+$\vartheta=(\mu,\Sigma)$, and given $\vartheta$ the next return is random: the structure of Hieu et al.\ eq.~(1).
+
+\section{Setting and definition}
+\begin{itemize}
+\item[A1] $\pi(\mu,\Sigma)=\pi_\Sigma(\Sigma)\exp\!\big(-\tfrac\kappa2(\mu-\mu_0)^\top\Sigma^{-1}(\mu-\mu_0)\big)$,
+  sup-normalised ($=1$ at the mode $(\mu_0,\Sigma_0)$), with $\pi_\Sigma(\Sigma)=\sup_\mu\pi(\mu,\Sigma)$.
+\item[A2] $R\mid\mu,\Sigma\sim\mathcal N(\mu,\Sigma)$.
+\item[A3] Point forecast $\hat\mu=\mu_0$ (expected value $=$ mode); $z=R-\mu_0$.
+\item[A4] A\&C's utility (15): $u(z)=\varphi^\top(\mu_0+z)+R_f-\tfrac\theta2(\varphi^\top z)^2$, so
+  $e^{-\tau u}\propto g(z)=\exp\!\big(-\tau\varphi^\top z+\tfrac{\theta\tau}2(\varphi^\top z)^2\big)$.
+\end{itemize}
+\textbf{Definition (our step).} Eq.~(1) extended to the expectation of a non-negative $g$:
+\[
+\Ebar[g]:=\sup_\vartheta\ \pi(\vartheta)\,\E[g(z)\mid\vartheta],\qquad \Ebar[1]=\sup\pi=1,
+\]
+and the robust objective is A\&C's (18) with $\Ebar$ in place of $\E$:
+\[
+J(\varphi)=-\tfrac1\tau\log\Ebar\big[e^{-\tau u}\big]=\varphi^\top\mu_0+R_f-\tfrac1\tau\log\Ebar[g].
+\]
+
+\section{What nature chooses}
+\textbf{Gibbs identity} (A\&C 15--18). For a density $f$ with $M=\E_f[e^{-\tau u}]<\infty$ and any
+$\varrho\ge0$ with $\E_f\varrho=1$, writing $\varrho^*=e^{-\tau u}/M$,
+\[
+\E_f[\varrho u]+\tfrac1\tau\E_f[\varrho\log\varrho]=\tfrac1\tau\E_f\!\Big[\varrho\log\tfrac{\varrho}{\varrho^*}\Big]-\tfrac1\tau\log M\ \ge\ -\tfrac1\tau\log M,
+\]
+with equality iff $\varrho=\varrho^*$. Hence $-\tfrac1\tau\log\E_f[e^{-\tau u}]=\min_\varrho\{\E_f[\varrho u]+\tfrac1\tau\KL(f\varrho\,\|\,f)\}$.
+
+\textbf{Our objective.} $-\tfrac1\tau\log$ is decreasing, so it turns the sup into an inf; applying the identity to $f_\vartheta$:
+\[
+J(\varphi)=\inf_\vartheta\ \min_\varrho\ \Big\{\E_{f_\vartheta}[\varrho u]+\tfrac1\tau\KL\big(f_\vartheta\varrho\,\big\|\,f_\vartheta\big)+\tfrac1\tau\big(-\log\pi(\vartheta)\big)\Big\}.
+\]
+Nature makes two choices, both priced at $1/\tau$:
+\begin{enumerate}
+\item a parameter value $\vartheta$, at cost $-\log\pi(\vartheta)\ge0$ (zero at the mode; with a flat prior,
+  $\pi=L/\sup L$, so this is the evidence against $\vartheta$ in nats);
+\item a tilt of the returns given $\vartheta$, at cost $\KL(f_\vartheta\varrho\,\|\,f_\vartheta)$, as in A\&C.
+\end{enumerate}
+\textbf{The alternative distribution $f_\vartheta\varrho$ is a probability density.} The possibility function is
+the reference for the epistemic part only; $-\log\pi$ plays for the parameters the role KL plays for the returns.
+In A\&C's Bayesian version $\vartheta$ is integrated out first and nature tilts the predictive at one KL cost.
+At the mode with $\varrho=1$ the cost is zero, so robust $\le$ non-robust (Markowitz on $(\mu_0,\Sigma_0)$).
+
+\section{The sup over the mean, $\Sigma$ fixed}
+\textbf{Step 1.} Given $(\mu,\Sigma)$, $x=\varphi^\top z\sim\mathcal N(\delta,s)$, $\delta=\varphi^\top(\mu-\mu_0)$,
+$s=\varphi^\top\Sigma\varphi$; by A\&C (21),
+\[
+\log\E[g\mid\mu,\Sigma]=-\tfrac12\log q+\frac{\tau^2s-2\tau\delta+\theta\tau\delta^2}{2q},\qquad q=1-\theta\tau s>0.
+\]
+\textbf{Step 2.} For fixed $\delta$, Cauchy--Schwarz in the $\Sigma^{-1}$ inner product gives
+$\min_{\varphi^\top(\mu-\mu_0)=\delta}(\mu-\mu_0)^\top\Sigma^{-1}(\mu-\mu_0)=\delta^2/s$, at $\mu-\mu_0=(\delta/s)\Sigma\varphi$. So
+\[
+\sup_\mu\big[\log\pi+\log\E[g\mid\cdot]\big]=\log\pi_\Sigma(\Sigma)-\tfrac12\log q+\frac{\tau^2s}{2q}+\sup_\delta h(\delta),\quad
+h(\delta)=-\frac{\kappa\delta^2}{2s}+\frac{\theta\tau\delta^2-2\tau\delta}{2q}.
+\]
+\textbf{Step 3.} $h=-A\delta^2-B\delta$, $A=\frac{\kappa q-\theta\tau s}{2sq}$, $B=\frac\tau q$, and
+\[
+\kappa q-\theta\tau s=\kappa\bar q,\qquad \bar q:=1-\theta\tau\bar s,\quad \bar s:=\tfrac{1+\kappa}\kappa s=\varphi^\top\bar\Sigma\varphi.
+\]
+If $\bar q\le0$, $h\to+\infty$ and $J=-\infty$: the ceiling $\theta\tau\varphi^\top\bar\Sigma\varphi<1$, A\&C's with their
+$\bar\Sigma=\tfrac{1+\kappa}\kappa\Sigma$ (eq.~12). If $\bar q>0$:
+$\delta^*=-\tau s/(\kappa\bar q)$ (nature shifts the mean against the position) and $h(\delta^*)=\tau^2s/(2\kappa q\bar q)$.
+
+\textbf{Step 4.} With $\kappa\bar q+1=(1+\kappa)q$:
+\[
+\boxed{\ \sup_\mu\log\big(\pi\,\E[g\mid\mu,\Sigma]\big)=\log\pi_\Sigma(\Sigma)-\tfrac12\log q+\frac{\tau^2\bar s}{2\bar q},\qquad\bar q>0.\ }
+\]
+
+\section{Comparison and limits}
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Unknown mean & $\log$ of the integral & Ceiling\\
+\midrule
+plug in the mode (one-normal baseline) & $-\frac12\log q+\frac{\tau^2s}{2q}$ & $\theta\tau s<1$\\
+integrate, $\mu\sim\mathcal N(\mu_0,\Sigma/\kappa)$ (A\&C) & $-\frac12\log\bar q+\frac{\tau^2\bar s}{2\bar q}$ & $\theta\tau\bar s<1$\\
+sup (this note) & $-\frac12\log q+\frac{\tau^2\bar s}{2\bar q}$ & $\theta\tau\bar s<1$\\
+\bottomrule
+\end{tabular}
+\end{center}
+Same ceiling and exponent as A\&C; only the prefactor differs (sup vs integral of a Gaussian).
+With $\Sigma=\Sigma_0$:
+\[
+J(\varphi)=\varphi^\top\mu_0+R_f+\frac{\log q}{2\tau}-\frac{\tau\bar s}{2\bar q},\qquad\bar q>0.
+\]
+\begin{itemize}
+\item $\tau\to0$: $J\to\varphi^\top\mu_0-\tfrac\theta2\varphi^\top\Sigma_0\varphi$, Markowitz on the current possibilistic forecast
+  (unlike the sup over models, notebook Section~4).
+\item Small $s$: effective risk aversion $\theta+\tau(1+1/\kappa)$ vs $\theta+\tau$ for the baseline; same direction
+  $\Sigma_0^{-1}\mu_0$ unconstrained.
+\item With pooled $\kappa$ in the tens to hundreds on real data, this is close to the baseline: a real difference
+  needs the sup over $\Sigma$.
+\end{itemize}
+
+\section{Numerical check}
+Brute-force BFGS maximisation of $\log\pi(\mu\mid\Sigma)+\log\E[g\mid\mu,\Sigma]$ over the full vector $\mu$
+(five starts) against the closed form, on 4 random cases with $n=3$, $\kappa\in[1,20]$, $\theta\in[0.5,2]$,
+$\tau\in[0.5,4]$, $\varphi$ at 60\% of the ceiling: equal to 10 digits, and so is $\delta^*$ (2026-12-08).
+
+\section{Open}
+\begin{itemize}
+\item The sup over $\Sigma$: $\Sigma$ enters only through $s=\varphi^\top\Sigma\varphi$, so the most possible $\Sigma$ for a
+  given $s$ should reduce it to one dimension (nature inflates the variance along the portfolio at an
+  inverse-Wishart possibility cost). First fix the code's $\pi_\Sigma$ (mode $\Lambda/\nu$, \texttt{\_sigma\_mode}).
+\item To discuss: the extension of eq.~(1) to expectations; one $\tau$ pricing both the parameter choice and the
+  tilt (separate prices would need $\pi^\lambda$, outside eq.~(1)); conjunctive fusion with possibility weights as
+  exponents; $\hat\mu=\mu_0$.
+\end{itemize}
+
+\end{document}
