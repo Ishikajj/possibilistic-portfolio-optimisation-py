@@ -5,11 +5,18 @@ t are decided with data up to t and earn the returns at t+1. Metrics are
 daily unless ``scaling_factor`` is given (252 = annualised: Sharpe × √252,
 turnover × 252). The pipeline passes ``config.SCALING_FACTOR``.
 
-portfolio_returns       — return series implied by weights and returns.
+Transaction costs: the return metrics take ``cost``, a proportional cost per
+unit of weight traded (5e-4 = 5 bps; default 0 = no costs). The trade made
+at t (turnover at t) is paid out of the return at t+1, together with the
+return w_t earns; see ``portfolio_returns``.
+
+portfolio_returns       — return series implied by weights and returns, net of costs.
 calculate_sharpe_ratio  — scalar Sharpe, optionally annualised.
 rolling_sharpe_ratio    — rolling Sharpe time series, optionally annualised.
 certainty_equivalent    — mean-variance certainty equivalent (needs RF).
-average_turnover        — mean daily sum of absolute weight changes, optionally annualised.
+daily_turnover          — sum of absolute weight changes at each t.
+average_turnover        — its mean, optionally annualised.
+breakeven_cost          — the cost at which the mean net return is zero.
 sharpe_difference_test  — GMM / Newey-West test of a Sharpe-ratio difference.
 mean_difference_test    — Diebold-Mariano / Newey-West test of a difference in
                           the mean of a per-period score (log-likelihood, turnover).
@@ -28,6 +35,7 @@ def portfolio_returns(
     returns_df: pd.DataFrame,
     weights_df: pd.DataFrame,
     *,
+    cost: float = 0.0,
     dropna: bool = True,
 ) -> pd.Series:
     """Portfolio return series: weights decided at t earn the returns at t+1.
@@ -35,10 +43,19 @@ def portfolio_returns(
     Returns are matched to the weights by index label and column name. The
     output is indexed by the return period (t+1); with ``dropna=True``
     periods without a weight are dropped.
+
+    With ``cost`` > 0 the return at t+1 is net of the trade made at t:
+
+        r_p,t+1 = w_t' r_{t+1} - cost * sum_i |w_{i,t} - w_{i,t-1}|.
+
+    A trade without a previous weight (the first invested day) is not
+    charged, and weights are taken as set each day (no drift between days).
     """
     returns_aligned = returns_df.loc[weights_df.index, weights_df.columns]
     # w_t moves to row t+1 so it multiplies r_{t+1}; any NaN propagates
     port = (weights_df.shift(1) * returns_aligned).sum(axis=1, skipna=False)
+    if cost:
+        port = port - cost * _charged_turnover(weights_df)
     return port.dropna() if dropna else port
 
 
@@ -46,15 +63,18 @@ def calculate_sharpe_ratio(
     returns_df: pd.DataFrame,
     weights_df: pd.DataFrame,
     scaling_factor: int | None = None,
+    *,
+    cost: float = 0.0,
 ) -> float:
-    """Sharpe ratio: mean / sample std of the portfolio excess returns.
+    """Sharpe ratio: mean / sample std of the portfolio excess returns
+    (net of ``cost``, see ``portfolio_returns``).
 
     Daily; with ``scaling_factor`` (e.g. 252) multiplied by √scaling_factor.
 
     Undefined cases (fewer than 2 valid returns, or constant returns with
     std = 0) return NaN with a RuntimeWarning giving the reason.
     """
-    port = portfolio_returns(returns_df, weights_df)
+    port = portfolio_returns(returns_df, weights_df, cost=cost)
 
     if len(port) < 2:
         warnings.warn(
@@ -86,8 +106,11 @@ def rolling_sharpe_ratio(
     window: int,
     scaling_factor: int | None = None,
     min_periods: int | None = None,
+    *,
+    cost: float = 0.0,
 ) -> pd.Series:
-    """Rolling Sharpe ratio, indexed like ``portfolio_returns``.
+    """Rolling Sharpe ratio, indexed like ``portfolio_returns`` (net of
+    ``cost``).
 
     Daily; with ``scaling_factor`` (e.g. 252) multiplied by √scaling_factor.
 
@@ -104,7 +127,7 @@ def rolling_sharpe_ratio(
             f"min_periods must be in [1, window={window}], got {min_periods}"
         )
 
-    port = portfolio_returns(returns_df, weights_df, dropna=False)
+    port = portfolio_returns(returns_df, weights_df, cost=cost, dropna=False)
     rolling = port.rolling(window=window, min_periods=min_periods)
     rolling_mean = rolling.mean()
     rolling_std = rolling.std(ddof=1)
@@ -129,41 +152,72 @@ def certainty_equivalent(
     weights_df: pd.DataFrame,
     rf_series: pd.Series,
     theta: float = 1.0,
+    *,
+    cost: float = 0.0,
 ) -> float:
     """Certainty equivalent, Anderson & Cheng (2016) eq. (28):
 
         CE = mean(R_p,t+1) + mean(R_f,t+1) - (theta/2) * Var(R_p,t+1)
 
-    with R_p the excess portfolio return, Var the sample variance (ddof=1)
-    and R_f taken on the same return periods t+1 (matched by index label).
+    with R_p the excess portfolio return (net of ``cost``, see
+    ``portfolio_returns``), Var the sample variance (ddof=1) and R_f taken
+    on the same return periods t+1 (matched by index label).
     """
     if theta < 0:
         raise ValueError(f"theta must be >= 0, got {theta}")
 
-    port = portfolio_returns(returns_df, weights_df)
+    port = portfolio_returns(returns_df, weights_df, cost=cost)
     mean_total = float(port.mean()) + float(rf_series.loc[port.index].mean())
     return mean_total - theta / 2.0 * float(port.var(ddof=1))
+
+
+def daily_turnover(weights_df: pd.DataFrame) -> pd.Series:
+    """Turnover at t = sum_i |w_{i,t} - w_{i,t-1}|, indexed like the weights.
+
+    NaN where w_t or w_{t-1} is missing (rows before investment, the first
+    invested row and the last row).
+    """
+    # skipna=False: a NaN row must stay NaN (not 0)
+    return weights_df.diff().abs().sum(axis=1, skipna=False)
+
+
+def _charged_turnover(weights_df: pd.DataFrame) -> pd.Series:
+    """Turnover paid out of the return at t+1, indexed by t+1 like
+    ``portfolio_returns``; 0 where there is no trade to charge."""
+    return daily_turnover(weights_df).shift(1).fillna(0.0)
 
 
 def average_turnover(
     weights_df: pd.DataFrame,
     scaling_factor: int | None = None,
 ) -> float:
-    """Mean daily portfolio turnover.
+    """Mean of ``daily_turnover`` over the periods where it exists.
 
-    Turnover at t = sum_i |w_{i,t} - w_{i,t-1}|.
-    Averaged over the periods where both w_t and w_{t-1} exist (rows before
-    investment, the first invested row and the last NaN row are left out).
     Multiply by scaling_factor (e.g. 252) to annualise.
     """
-    # skipna=False: an all-NaN row must stay NaN (not 0) so dropna removes it
-    daily = weights_df.diff().abs().sum(axis=1, skipna=False).dropna()
+    daily = daily_turnover(weights_df).dropna()
     if daily.empty:
         return float("nan")
     to = float(daily.mean())
     if scaling_factor:
         to *= scaling_factor
     return to
+
+
+def breakeven_cost(returns_df: pd.DataFrame, weights_df: pd.DataFrame) -> float:
+    """The cost at which the mean net return (``portfolio_returns``) is zero:
+    mean gross return / mean charged turnover, over the same return periods.
+
+    In the units of ``cost`` (multiply by 1e4 for bps). Scale-free: leverage
+    multiplies both. +inf without turnover (and a positive mean); negative
+    if the gross mean is already negative.
+    """
+    gross = portfolio_returns(returns_df, weights_df)
+    turnover = float(_charged_turnover(weights_df).loc[gross.index].mean())
+    mean = float(gross.mean())
+    if turnover == 0.0:
+        return float("inf") if mean > 0 else float("nan")
+    return mean / turnover
 
 
 class SharpeTestResult(NamedTuple):

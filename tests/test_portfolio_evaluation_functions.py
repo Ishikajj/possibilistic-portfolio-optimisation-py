@@ -11,9 +11,11 @@ from possibilistic_portfolio.portfolio_evaluation_functions import (
     SharpeTestResult,
     _newey_west_cov,
     average_turnover,
+    breakeven_cost,
     calculate_sharpe_ratio,
     certainty_equivalent,
     compare_to_benchmark,
+    daily_turnover,
     mean_difference_test,
     portfolio_returns,
     rolling_sharpe_ratio,
@@ -180,6 +182,76 @@ def test_turnover_ignores_rows_without_weights():
 def test_turnover_constant_weights_is_zero():
     w = pd.DataFrame({"a": [0.5] * 5, "b": [0.5] * 5})
     assert average_turnover(w) == 0.0
+
+
+def test_daily_turnover_is_nan_without_a_previous_weight():
+    nan = np.nan
+    w = pd.DataFrame({"a": [nan, 1.0, 0.7, nan], "b": [nan, 0.0, 0.3, nan]})
+    assert np.allclose(daily_turnover(w), [nan, nan, 0.6, nan], equal_nan=True)
+
+
+# --- transaction costs ----------------------------------------------------
+
+
+@pytest.fixture
+def moving_weights(returns) -> pd.DataFrame:
+    rng = np.random.default_rng(10)
+    w = pd.DataFrame(
+        rng.normal(0.5, 0.3, size=returns.shape),
+        index=returns.index,
+        columns=returns.columns,
+    )
+    w.iloc[:50] = np.nan
+    w.iloc[-1] = np.nan
+    return w
+
+
+def test_cost_is_paid_on_the_next_return():
+    r = pd.DataFrame({"a": [0.1, 0.2, 0.3, 0.4], "b": [0.0] * 4})
+    w = pd.DataFrame(
+        {"a": [1.0, 2.0, 2.0, np.nan], "b": [0.0, 0.0, 1.0, np.nan]}
+    )
+    # gross: w_0 r_1 = 0.2, w_1 r_2 = 0.6, w_2 r_3 = 0.8
+    # trades: none charged at t=1 (no w_{-1}), 1 at t=1 -> paid at 2, 1 at t=2 -> paid at 3
+    net = portfolio_returns(r, w, cost=0.01)
+    assert list(net.index) == [1, 2, 3]
+    assert np.allclose(net, [0.2, 0.59, 0.79])
+
+
+def test_metrics_use_net_returns(returns, moving_weights):
+    c = 5e-4
+    net = portfolio_returns(returns, moving_weights, cost=c)
+    gross = portfolio_returns(returns, moving_weights)
+    assert (net < gross).sum() == len(net) - 1  # all but the first day pay
+    assert np.isclose(
+        calculate_sharpe_ratio(returns, moving_weights, cost=c),
+        net.mean() / net.std(ddof=1),
+    )
+    rf = pd.Series(0.0, index=returns.index)
+    assert np.isclose(
+        certainty_equivalent(returns, moving_weights, rf, cost=c),
+        net.mean() - 0.5 * net.var(ddof=1),
+    )
+    roll = rolling_sharpe_ratio(returns, moving_weights, window=40, cost=c)
+    last = net.iloc[-40:]
+    assert np.isclose(roll.iloc[-1], last.mean() / last.std(ddof=1))
+
+
+def test_breakeven_cost_zeroes_the_mean_net_return(returns, moving_weights):
+    c = breakeven_cost(returns, moving_weights)
+    assert np.isclose(
+        portfolio_returns(returns, moving_weights, cost=c).mean(), 0.0
+    )
+
+
+def test_breakeven_cost_is_scale_free_and_inf_without_trading(
+    returns, weights, moving_weights
+):
+    assert np.isclose(
+        breakeven_cost(returns, 10 * moving_weights),
+        breakeven_cost(returns, moving_weights),
+    )
+    assert breakeven_cost(returns, weights) == np.inf  # positive mean here
 
 
 # --- Sharpe-difference test (moved from compute_longonly_weights.py) ------
