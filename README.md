@@ -28,7 +28,7 @@ uv sync
 
 Download the daily return files you want from the [Kenneth French Data Library](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html) and place them in the `datasets/` directory alongside `F-F_Research_Data_Factors_daily.csv` (also from the same library — needed for the risk-free rate). Note that `datasets/` is not inside this repository — it sits as a sibling folder alongside the cloned repo in your local project directory.
 
-### 3. Configure and run the pipeline
+### 3. Run the pipeline
 
 Paths and default settings live in `src/possibilistic_portfolio/config.py`:
 
@@ -38,40 +38,86 @@ Paths and default settings live in `src/possibilistic_portfolio/config.py`:
 - `RESULTS_DIR` is the default run folder (`results/`).
 - The algorithm defaults (burn-in, windows, model-pool sizes, risk aversion, `USE_NECESSITY`, ...) are the run settings (`pipeline_wrapper.RunSettings`).
 
-Then run:
+Run every algorithm on the Kenneth French datasets, into a new run folder (one folder per run, named by date or purpose):
 
 ```bash
-uv run python -m possibilistic_portfolio.pipeline_wrapper                 # Kenneth French datasets
-uv run python -m possibilistic_portfolio.pipeline_wrapper --simulated     # simulated datasets
+uv run python -m possibilistic_portfolio.pipeline_wrapper --out results_2026-12-09               # ~20 min for the 20 datasets
+uv run python -m possibilistic_portfolio.pipeline_wrapper --out results_2026-12-09 --simulated   # ~7 min, simulated datasets
 ```
 
-Options: `--out <folder>` (run folder, default `results/`), `--algorithms <names>` (only some algorithms, e.g. `--algorithms bayesian_averaging possibilistic`; overrides `RUN_ALGORITHMS`), `--necessity` (also run the three necessity schemes; slow), `--resume` (see below). `--help` lists the algorithm names.
+Options (`--help` lists them all):
 
-This produces one output folder per dataset (e.g. `results/10_Industry_Portfolios_Daily_value_weighted/`) containing portfolio weights, predictive moments, and a copy of the returns series. Each algorithm's files are saved as soon as it finishes. The run folder also gets:
+| Option | Effect |
+|---|---|
+| `--out <folder>` | Run folder (default `results/`), relative to `dev/` |
+| `--algorithms <names>` | Only these algorithms, e.g. `--algorithms bayesian_averaging possibilistic` (overrides `RUN_ALGORITHMS`) |
+| `--simulated` | Simulated datasets instead of Kenneth French |
+| `--resume` | Continue a run that stopped (crash, Ctrl-C) in the same `--out` |
+| `--necessity` | Also run the three necessity schemes (slow: ~90 min per dataset) |
+| `--merge-threshold H` | Merge similar models (Hellinger distance below H; the FYP used 0.15; ~3 min per dataset) |
 
-- `config.json`: the settings used and, per call, the code version (git commit), the datasets and algorithms, which datasets finished or had failed algorithms, and the end time and duration (a call without an end time didn't finish).
-- `run.log`: the log with timestamps (also shown in the terminal), including warnings and the time each algorithm took.
+Each dataset gets its own folder (e.g. `results_2026-12-09/10_Industry_Portfolios_Daily_value_weighted/`) with the portfolio weights (`<algo>_weights.csv`, `<algo>_longonly_weights.csv`), the forecasts (`<algo>_predictive.npz`) and the returns (`returns.csv`, `rf.csv`). The run folder also gets:
 
-An algorithm that fails is logged with its traceback and the run continues with the others; the end of the log lists every failure.
+- `config.json`: the settings used and, per call, the code version (git commit), the datasets and algorithms, which ones finished or failed, and the duration.
+- `run.log`: the log with timestamps, including warnings and the time each algorithm took.
 
-Existing results are never overwritten: run into a new folder (`--out`) or rename the old one. To continue a run that stopped (crash, Ctrl-C), run the same command again with `--resume`: datasets and algorithms already done are skipped, and their files aren't touched.
-
-```bash
-uv run python -m possibilistic_portfolio.pipeline_wrapper --out results_new --resume
-```
+An algorithm that fails is logged with its traceback and the run continues; the end of the log lists every failure. Existing results are never overwritten. With `--resume`, datasets and algorithms already done are skipped. A run folder made with other settings raises an error instead of mixing them.
 
 ### 4. Evaluate
 
+Run this after the pipeline, once per run folder:
+
 ```bash
-uv run python -m possibilistic_portfolio.evaluation_pipeline              # results/
-uv run python -m possibilistic_portfolio.evaluation_pipeline results_new  # another run folder
+uv run python -m possibilistic_portfolio.evaluation_pipeline results_2026-12-09
 ```
 
-This reads every dataset folder of the run, computes Sharpe ratios, certainty equivalents, log-likelihoods, Mahalanobis distances and turnover, and writes them back into each dataset folder: `scalars.csv` (one row per strategy), `rolling_sharpe.csv`, `log_likelihood.csv` and `mahalanobis.csv`. Evaluating again overwrites these four files (they are recomputed from the saved weights). `--help` shows the usage.
+It writes into each dataset folder: `scalars.csv` (Sharpe, certainty equivalent, log-likelihood, Mahalanobis, turnover; one row per strategy), `rolling_sharpe.csv`, `log_likelihood.csv` and `mahalanobis.csv`. It is safe to repeat: the four files are recomputed from the saved weights.
 
-### 5. Visualise
+### 5. Reproduce an earlier run
 
-Open `analysis.ipynb` and point `RESULTS_DIR` to your results folder. Run top to bottom. This notebook is also the **best entry point** if you just want to inspect results without re-running the pipeline — it covers a theoretical overview, predictive performance, and portfolio outcomes end to end.
+Every run's `config.json` records what produced it:
+
+```bash
+python3 -m json.tool results_2026-11-20/config.json | less    # "settings" and, under "calls", "code" = the git commit
+git show 7f4dbcf:src/possibilistic_portfolio/config.py         # config.py as it was at that commit
+```
+
+To rerun it, check that commit out in a separate folder (a worktree, so your current branch is untouched):
+
+```bash
+git worktree add ../repro 7f4dbcf
+cd ../repro && uv sync
+uv run python -m possibilistic_portfolio.pipeline_wrapper --out results_repro   # plus the flags the run used
+git worktree remove ../repro                                                    # afterwards
+```
+
+Settings with a flag (`--necessity`, `--merge-threshold`, `--algorithms`) go on the command line. Every other value in `"settings"` (`burn_in`, `theta`, `possibilistic_max_models`, ...) must match `config.py` at that commit; if it doesn't, edit `config.py` in the worktree. Two limits:
+- If `"code"` says `+ uncommitted changes`, the code differed from the commit and an exact rerun isn't possible.
+- The Kenneth French files are updated and revised over time. A rerun on newer downloads has more days and can differ slightly; pin `END_DATE` to the original run's last date.
+
+### 6. Notebooks
+
+| Notebook | What it shows | Reads | Needs step 4 |
+|---|---|---|---|
+| `analysis.ipynb` | Main results: theory overview, predictive performance, portfolio outcomes. **Best entry point.** | `results_2026-11-20` | yes |
+| `transaction_costs.ipynb` | Net-of-cost Sharpe / CEQ, break-even and cross-over costs | `results_2026-11-20` | no |
+| `alpha_decay.ipynb` | Why every strategy's Sharpe ratio falls after 2000 | `results_2026-11-20` | no |
+| `predictive_diagnostics.ipynb` | Predicted means and variances per dataset | `results_2026-11-20` | yes |
+| `merge_ablation.ipynb` | Merging on vs off (why it's off by default) | `results_2026-11-19`, `results_merge0.10`, `results_merge0.15` | yes |
+
+Each notebook names its run folder in the first code cell (`RESULTS_DIR` / `RUN`); change that line to read another run.
+
+**In VS Code:** open the notebook, click **Select Kernel** (top right) → **Python Environments** → **`.venv` (Python 3.13)**, the one inside `dev/`. Then **Run All**.
+- Don't select the system Python, Homebrew, conda/base or "Existing Jupyter Server": they don't have the package installed, and imports fail.
+- If VS Code offers to install `ipykernel`, the wrong environment is selected. `.venv` already has it (`uv sync`).
+
+**From the terminal** (runs every cell and saves the outputs into the notebook):
+
+```bash
+uv run --with nbconvert jupyter nbconvert --to notebook --execute --inplace transaction_costs.ipynb
+```
+
+`--with nbconvert` adds nbconvert for this one command without adding it to the project.
 
 ---
 

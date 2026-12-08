@@ -142,6 +142,11 @@
 
 ## Open
 
+- [ ] **Long-only θ is 100× off A&C's scale.** Our returns are decimals, A&C's percent:
+  θ = 1 here = θ = 0.01 for A&C, so our long-only investor is ~100× less risk-averse.
+  Unconstrained results don't depend on it (only τ/θ matters). Matching A&C long-only:
+  θ = 100, τ = 400. Affects every long-only result so far (robust or not); rerun after
+  the email to the prof.
 - [ ] **Simulated datasets: settings for the extension** (to be regenerated with
   new settings; changing them means changing tests). Includes A&C's design:
   41 datasets per DGP, results averaged (less noisy than our one path per DGP).
