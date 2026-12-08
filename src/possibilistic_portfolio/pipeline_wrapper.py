@@ -193,12 +193,11 @@ class AlgorithmRun:
     ``<prefix>_predictive.npz``, plus ``<prefix>_<suffix>.csv`` for every
     selected rule in PORTFOLIO_RULES), weights of a weight-only rule (saved
     as ``<prefix>_weights.csv``), and extra tables (saved as
-    ``<stem>.csv``). ``robust=False``: the robust rules skip its forecasts."""
+    ``<stem>.csv``)."""
 
     forecasts: dict[str, dict] = field(default_factory=dict)
     weights: dict[str, pd.DataFrame] = field(default_factory=dict)
     tables: dict[str, pd.DataFrame] = field(default_factory=dict)
-    robust: bool = True
 
 
 class AlgorithmsFailed(RuntimeError):
@@ -289,7 +288,10 @@ ALGORITHMS = {**WEIGHT_RULES, **FORECASTERS}
 # besides `start`). Each rule is (forecast, returns_df, start, ...) -> weights;
 # theta (risk aversion) and tau are only used here. RunSettings.rules picks
 # which run (--rules). The robust rules take a forecast's model pool when it
-# carries one (BMA: A&C 5.2), else one normal (A&C 6.8).
+# carries one (BMA: A&C 5.2), else one normal (A&C 6.8). For possibilistic
+# that is a BASELINE: it treats the possibility-weighted pool as a
+# probability distribution. The possibilistic robust rule proper is the sup
+# form (research/ac_integral/ac_integral.ipynb §3), not implemented yet.
 PORTFOLIO_RULES: dict[
     str,
     tuple[str, Callable[..., pd.DataFrame], Callable[[RunSettings], dict]],
@@ -316,10 +318,6 @@ PORTFOLIO_RULES: dict[
     ),
 }
 
-# Algorithms whose forecasts the robust rules skip: carrying robustness over
-# to possibility theory is still an open question (TOOLING_TODO item 4).
-NO_ROBUST = {"possibilistic"}
-
 
 def _run_algorithm(
     name: str, returns_df: pd.DataFrame, settings: RunSettings
@@ -338,9 +336,8 @@ def _run_algorithm(
         return AlgorithmRun(
             forecasts={f"possibilistic_{s}": f for s, f in forecasts.items()},
             tables={"possibilistic_diagnostics": diag_df},
-            robust=name not in NO_ROBUST,
         )
-    return AlgorithmRun(forecasts={name: result}, robust=name not in NO_ROBUST)
+    return AlgorithmRun(forecasts={name: result})
 
 
 def _select_algorithms(algorithms: Sequence[str] | None) -> list[str]:
@@ -642,16 +639,13 @@ def _save_run(
 ) -> None:
     """Save one algorithm's outputs into the dataset folder: weights of a
     weight-only rule; each forecast (``<prefix>_predictive.npz``) and the
-    weights of every rule in ``settings.rules`` applied to it (the robust
-    ones skipped for ``run.robust=False``); tables. CSVs are indexed like
-    the returns."""
+    weights of every rule in ``settings.rules`` applied to it; tables. CSVs
+    are indexed like the returns."""
     for prefix, weights in run.weights.items():
         weights.to_csv(folder / f"{prefix}_weights.csv")
     for prefix, forecast in run.forecasts.items():
         save_predictive(folder, prefix, forecast)
         for name in settings.rules:
-            if name in ROBUST_RULES and not run.robust:
-                continue
             suffix, rule, settings_for = PORTFOLIO_RULES[name]
             weights = rule(
                 forecast,

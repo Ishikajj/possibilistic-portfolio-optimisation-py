@@ -69,7 +69,9 @@
    To ponder before any code: does robustness carry over to possibilistic?
    The single-normal rule on possibilistic's pooled forecast would treat a
    possibility-weighted pool as a probability distribution; the sup form
-   (notebook §3) is the candidate. Robust possibilistic left out until then.
+   (notebook §3) is the candidate. One-normal robust rule on possibilistic's
+   pooled forecast added as a baseline (2026-12-08); the sup form (notebook
+   §3) is the real version, after H4.
 5. [ ] **Jorion Bayes-Stein and Kan-Zhou in depth** (idea, no branch or
    hypothesis yet; core of a future paper with item 4). Understand both
    procedures and the prof's remark that shrinkage methods are more applicable

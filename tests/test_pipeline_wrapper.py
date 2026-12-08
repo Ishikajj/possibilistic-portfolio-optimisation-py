@@ -714,8 +714,8 @@ def test_settings_check_the_rules():
 
 def test_rules_select_what_is_computed(tmp_path):
     """algorithms x rules: BMA and possibilistic, unconstrained and robust,
-    nothing else. Robust skips possibilistic (open question); robust BMA
-    uses its model pool (A&C 5.2)."""
+    nothing else. Robust BMA uses its model pool (A&C 5.2); possibilistic
+    gets the one-normal robust rule (a baseline, see PORTFOLIO_RULES)."""
     rng = np.random.default_rng(0)
     data = pd.DataFrame(
         rng.normal(0.0005, 0.01, (90, 3)), columns=["P1", "P2", "P3"]
@@ -737,6 +737,7 @@ def test_rules_select_what_is_computed(tmp_path):
         "bayesian_averaging_robust_weights.csv",
         "possibilistic_plain_predictive.npz",
         "possibilistic_plain_weights.csv",
+        "possibilistic_plain_robust_weights.csv",
         "possibilistic_diagnostics.csv",
     }
     robust_w = pd.read_csv(
@@ -747,6 +748,7 @@ def test_rules_select_what_is_computed(tmp_path):
     ev.run_evaluation(folder, rf_series=None, rolling_window=10)
     scalars = pd.read_csv(folder / "scalars.csv", index_col=0)
     assert "bayesian_averaging_robust" in scalars.index
+    assert "possibilistic_plain_robust" in scalars.index
 
 
 def test_bma_gets_its_pool_only_for_robust_rules():
