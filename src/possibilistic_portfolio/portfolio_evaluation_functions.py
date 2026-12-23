@@ -9,13 +9,14 @@ Transaction costs: the return metrics take ``cost``, a proportional cost per
 unit of weight traded (5e-4 = 5 bps; default 0 = no costs). The trade made
 at t (turnover at t) is paid out of the return at t+1, together with the
 return w_t earns; see ``portfolio_returns``. Simplifications: one-way cost,
-first purchase free, no drift between days, no shorting or margin fees.
+first purchase free, no shorting or margin fees. Trades are measured from
+the drifted weights, see ``daily_turnover``.
 
 portfolio_returns       — return series implied by weights and returns, net of costs.
 calculate_sharpe_ratio  — scalar Sharpe, optionally annualised.
 rolling_sharpe_ratio    — rolling Sharpe time series, optionally annualised.
 certainty_equivalent    — mean-variance certainty equivalent (needs RF).
-daily_turnover          — sum of absolute weight changes at each t.
+daily_turnover          — sum of absolute trades at each t, from drifted weights.
 average_turnover        — its mean, optionally annualised.
 breakeven_cost          — the cost at which the mean net return is zero.
 sharpe_difference_test  — GMM / Newey-West test of a Sharpe-ratio difference.
@@ -47,16 +48,16 @@ def portfolio_returns(
 
     With ``cost`` > 0 the return at t+1 is net of the trade made at t:
 
-        r_p,t+1 = w_t' r_{t+1} - cost * sum_i |w_{i,t} - w_{i,t-1}|.
+        r_p,t+1 = w_t' r_{t+1} - cost * daily_turnover_t.
 
     A trade without a previous weight (the first invested day) is not
-    charged, and weights are taken as set each day (no drift between days).
+    charged.
     """
     returns_aligned = returns_df.loc[weights_df.index, weights_df.columns]
     # w_t moves to row t+1 so it multiplies r_{t+1}; any NaN propagates
     port = (weights_df.shift(1) * returns_aligned).sum(axis=1, skipna=False)
     if cost:
-        port = port - cost * _charged_turnover(weights_df)
+        port = port - cost * _charged_turnover(returns_df, weights_df)
     return port.dropna() if dropna else port
 
 
@@ -172,23 +173,46 @@ def certainty_equivalent(
     return mean_total - theta / 2.0 * float(port.var(ddof=1))
 
 
-def daily_turnover(weights_df: pd.DataFrame) -> pd.Series:
-    """Turnover at t = sum_i |w_{i,t} - w_{i,t-1}|, indexed like the weights.
+def daily_turnover(
+    returns_df: pd.DataFrame, weights_df: pd.DataFrame
+) -> pd.Series:
+    """Turnover at t = sum_i |w_{i,t} - w+_{i,t}|, indexed like the weights.
+
+    w+_t are yesterday's weights after today's returns, before trading
+    (DeMiguel, Garlappi & Uppal 2009):
+
+        w+_{i,t} = w_{i,t-1} (1 + r_{i,t}) / (1 + w_{t-1}' r_t).
+
+    The denominator is the growth of wealth. It is used for fully invested
+    weights (every row sums to 1). Other weights (unconstrained Markowitz)
+    are measured against a fixed capital, denominator 1: their leverage is
+    arbitrary (1/theta) and can take wealth below zero, and this is the
+    limit of the formula at low leverage, so turnover stays proportional to
+    leverage. Excess returns stand in for total ones (error of order rf * r).
 
     NaN where w_t or w_{t-1} is missing (rows before investment, the first
     invested row and the last row).
     """
+    returns_aligned = returns_df.loc[weights_df.index, weights_df.columns]
+    # yesterday's holdings at today's prices, per unit of yesterday's wealth
+    drifted = weights_df.shift(1) * (1 + returns_aligned)
+    if np.allclose(weights_df.dropna().sum(axis=1), 1.0):  # fully invested
+        wealth = drifted.sum(axis=1, skipna=False)
+        drifted = drifted.div(wealth, axis=0)
     # skipna=False: a NaN row must stay NaN (not 0)
-    return weights_df.diff().abs().sum(axis=1, skipna=False)
+    return (weights_df - drifted).abs().sum(axis=1, skipna=False)
 
 
-def _charged_turnover(weights_df: pd.DataFrame) -> pd.Series:
+def _charged_turnover(
+    returns_df: pd.DataFrame, weights_df: pd.DataFrame
+) -> pd.Series:
     """Turnover paid out of the return at t+1, indexed by t+1 like
     ``portfolio_returns``; 0 where there is no trade to charge."""
-    return daily_turnover(weights_df).shift(1).fillna(0.0)
+    return daily_turnover(returns_df, weights_df).shift(1).fillna(0.0)
 
 
 def average_turnover(
+    returns_df: pd.DataFrame,
     weights_df: pd.DataFrame,
     scaling_factor: int | None = None,
 ) -> float:
@@ -196,7 +220,7 @@ def average_turnover(
 
     Multiply by scaling_factor (e.g. 252) to annualise.
     """
-    daily = daily_turnover(weights_df).dropna()
+    daily = daily_turnover(returns_df, weights_df).dropna()
     if daily.empty:
         return float("nan")
     to = float(daily.mean())
@@ -214,7 +238,8 @@ def breakeven_cost(returns_df: pd.DataFrame, weights_df: pd.DataFrame) -> float:
     if the gross mean is already negative.
     """
     gross = portfolio_returns(returns_df, weights_df)
-    turnover = float(_charged_turnover(weights_df).loc[gross.index].mean())
+    charged = _charged_turnover(returns_df, weights_df)
+    turnover = float(charged.loc[gross.index].mean())
     mean = float(gross.mean())
     if turnover == 0.0:
         return float("inf") if mean > 0 else float("nan")

@@ -61,6 +61,9 @@ every deliberate change since:
   Sigma by 5e-11, log-likelihood by 3e-6; every other strategy bit for bit
   (checked per column). Same commit: merging takes the max of the two
   models' evidence instead of the sum (no effect here, merging is off).
+- 2026-12-24 turnover measured from the drifted weights (yesterday's weights
+  after today's returns), not from yesterday's target weights. Only
+  avg_turnover (scalars, column 4) changed.
 
 tests/snapshots/reference.npz is the same run with real necessity
 (`make_snapshots.py --necessity`, ~70 min; regenerated 2026-11-17 from the

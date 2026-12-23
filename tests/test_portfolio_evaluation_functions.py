@@ -160,34 +160,42 @@ def test_certainty_equivalent_uses_rf_on_return_dates(returns, weights):
 # --- turnover -------------------------------------------------------------
 
 
-def test_turnover_on_fully_invested_weights():
-    w = pd.DataFrame({"a": [1.0, 0.0, 1.0, 1.0], "b": [0.0, 1.0, 0.0, 0.0]})
-    # changes: 2, 2, 0 -> mean 4/3
-    assert np.isclose(average_turnover(w), 4.0 / 3.0)
-    assert np.isclose(average_turnover(w, scaling_factor=252), 252 * 4.0 / 3.0)
-
-
-def test_turnover_ignores_rows_without_weights():
+def test_turnover_is_measured_from_drifted_weights():
+    r = pd.DataFrame({"a": [0.0, 0.1, 0.0], "b": [0.0, 0.0, 0.0]})
+    w = pd.DataFrame({"a": [0.5, 0.5, 1.0], "b": [0.5, 0.5, 0.0]})
+    # t=1: 0.5 drifts to 0.55 / 1.05, both assets trade the difference
+    first = 2 * (0.55 / 1.05 - 0.5)
     nan = np.nan
-    w = pd.DataFrame(
-        {
-            "a": [nan, nan, 1.0, 0.7, 1.0, nan],
-            "b": [nan, nan, 0.0, 0.3, 0.0, nan],
-        }
+    assert np.allclose(daily_turnover(r, w), [nan, first, 1.0], equal_nan=True)
+    mean = (first + 1.0) / 2
+    assert np.isclose(average_turnover(r, w), mean)
+    assert np.isclose(average_turnover(r, w, scaling_factor=252), 252 * mean)
+
+
+def test_turnover_is_zero_when_weights_follow_the_drift(returns):
+    # buy and hold: the weights are the drifted ones, so nothing is traded
+    value = (1 + returns).cumprod()
+    w = value.div(value.sum(axis=1), axis=0)
+    assert np.isclose(average_turnover(returns, w), 0.0)
+
+
+def test_turnover_of_leveraged_weights_is_proportional_to_leverage(
+    returns, moving_weights
+):
+    assert np.isclose(
+        average_turnover(returns, 100 * moving_weights),
+        100 * average_turnover(returns, moving_weights),
     )
-    # only rows 3 and 4 have a previous weight: 0.6, 0.6
-    assert np.isclose(average_turnover(w), 0.6)
-
-
-def test_turnover_constant_weights_is_zero():
-    w = pd.DataFrame({"a": [0.5] * 5, "b": [0.5] * 5})
-    assert average_turnover(w) == 0.0
 
 
 def test_daily_turnover_is_nan_without_a_previous_weight():
     nan = np.nan
     w = pd.DataFrame({"a": [nan, 1.0, 0.7, nan], "b": [nan, 0.0, 0.3, nan]})
-    assert np.allclose(daily_turnover(w), [nan, nan, 0.6, nan], equal_nan=True)
+    r = pd.DataFrame(0.0, index=w.index, columns=w.columns)
+    assert np.allclose(
+        daily_turnover(r, w), [nan, nan, 0.6, nan], equal_nan=True
+    )
+    assert np.isclose(average_turnover(r, w), 0.6)  # NaN rows not counted
 
 
 # --- transaction costs ----------------------------------------------------
@@ -212,10 +220,11 @@ def test_cost_is_paid_on_the_next_return():
         {"a": [1.0, 2.0, 2.0, np.nan], "b": [0.0, 0.0, 1.0, np.nan]}
     )
     # gross: w_0 r_1 = 0.2, w_1 r_2 = 0.6, w_2 r_3 = 0.8
-    # trades: none charged at t=1 (no w_{-1}), 1 at t=1 -> paid at 2, 1 at t=2 -> paid at 3
+    # trades: first purchase free; t=1: |2 - 1 * 1.2| = 0.8, paid at 2;
+    # t=2: |2 - 2 * 1.3| + |1 - 0| = 1.6, paid at 3
     net = portfolio_returns(r, w, cost=0.01)
     assert list(net.index) == [1, 2, 3]
-    assert np.allclose(net, [0.2, 0.59, 0.79])
+    assert np.allclose(net, [0.2, 0.592, 0.784])
 
 
 def test_metrics_use_net_returns(returns, moving_weights):
@@ -245,13 +254,15 @@ def test_breakeven_cost_zeroes_the_mean_net_return(returns, moving_weights):
 
 
 def test_breakeven_cost_is_scale_free_and_inf_without_trading(
-    returns, weights, moving_weights
+    returns, moving_weights
 ):
     assert np.isclose(
         breakeven_cost(returns, 10 * moving_weights),
         breakeven_cost(returns, moving_weights),
     )
-    assert breakeven_cost(returns, weights) == np.inf  # positive mean here
+    one_asset = pd.DataFrame({"a": 1.0, "b": 0.0}, index=returns.index)
+    assert returns["a"].mean() > 0
+    assert breakeven_cost(returns, one_asset) == np.inf  # never trades
 
 
 # --- Sharpe-difference test (moved from compute_longonly_weights.py) ------

@@ -5,15 +5,19 @@
 1. [ ] **Why possibilistic allocations are more stable / what lowers turnover
    vs BMA** (branch `research/sharing-prior`). Jorion and Kan-Zhou also give
    up a little Sharpe for much lower turnover; possibilistic does the same,
-   with an even larger turnover reduction. Earlier inspection: the covariance
-   estimate is remarkably accurate, so Markowitz doesn't swing; visually the
-   means and covariance determinants look much more stable than BMA's.
-   Identify exactly which step of the algebra drives this. Hypothesis: the
+   less strongly (median daily turnover, unconstrained: BMA 161, possibilistic
+   67, Jorion 22, Kan-Zhou 18). The reduction comes from the mean, not the
+   covariance (`predictive_diagnostics.ipynb` §5): possibilistic's μ̂ with BMA's
+   Σ̂ takes turnover from 161 to 76; its Σ̂ with BMA's μ̂ raises it to 393.
+   Open: which step of the algebra makes the mean smoother. Hypothesis: the
    perfect sharing prior in BMA forces the models to redistribute probability
    mass at every step (sum constraint); the uninformed possibilistic prior has
    no such constraint. Experiment: sweep BMA's sharing-prior parameter and plot
    Sharpe and turnover against it, with possibilistic as a reference point;
    then the other priors Anderson & Cheng use. Item 5 may help.
+   Status: branch notebook has the design and a prior-only check (no data: mean
+   model age 1 day at α = 1, 787 at α = 0.001; supports the mechanism). The sweep
+   is not run: it needs a priors module and a `prior_rule` option in `run_core`.
 2. [ ] **Why possibilistic does worse on simulated than on real data**
    (branch `research/sim-overconfidence`). Is there a DGP, or a metric, where
    it does better? If so, what drives it? Mean Mahalanobis d²/n = 2.50 on every
@@ -32,19 +36,11 @@
    2026-12-04): the decline follows the calendar (from about 2000), not time
    since the run starts; on the same dates the Sharpe is the same whatever the
    start date, so plain alpha decay rather than a period-invariant problem
-   with the model. Open: what changed around 2000.
-   Earlier step: rolling Sharpe (and other rolling metrics) across the 20
-   real and 6 simulated datasets. Sharpe showed strong decay earlier:
-   bad predictives or alpha decay? Per dataset folder there are
-   `rolling_sharpe.csv`, `log_likelihood.csv` and `mahalanobis.csv`; a rolling
-   log-likelihood / Mahalanobis next to the rolling Sharpe separates the two.
-   Cross-dataset plot (`analysis.ipynb`, real data): rolling Sharpe (252 d)
-   decays from ≈ 6–9 to ≈ 0–2 by day ~6,000 for both BMA and possibilistic,
-   while 21-day rolling log-likelihood / Mahalanobis stay flat apart from
-   crisis spikes (1987, 2000–01, 2008, 2020) → points to alpha decay rather
-   than worse density forecasts. Caveat: log-likelihood / Mahalanobis are
-   dominated by Σ, so the mean forecasts aren't checked by them. On real data
-   all datasets start in 1980, so period count and calendar time coincide.
+   with the model. What changed (`research/alpha_decay/alpha_decay.ipynb`, on
+   `post-fyp`): the static premium of the equal-weighted datasets shrank, and
+   the day-to-day predictability BMA earned on the value-weighted ones was gone
+   by about 2003. The log-likelihood doesn't show it because it scores mostly
+   Σ; its small mean part decays like the Sharpe. Causes not tested.
    Hypothesis (A&C §8.1, from the §8 reading): A&C pick τ and the prior rule π
    each day by full-history in-sample CEQ (sample mean − θ/2 × sample variance
    of each candidate's realised returns since the start, all returns weighted
@@ -52,24 +48,27 @@
    early high-Sharpe years (one year ≈ 1% of ~20,000 daily returns), so
    A&C-style selection would stay locked on settings that suited the early
    environment. Tested with our forecasters as candidates (notebook §1–6): it
-   locks in, but costs nothing; rerun with robust BA's τ grid (item 4).
+   locks in, but costs nothing. Open: rerun with robust BA's τ grid (item 4;
+   only τ = 4 has been run).
 4. [ ] **Anderson & Cheng eqs. 15–21: robust Bayesian averaging under
    possibility** (branch `research/ac-integral`; core of a future paper). A&C's
    main results: understand the integrals and the method; work out what
    carrying them over to possibility theory needs, whether it is logically and
    mathematically justified, and if so how it performs (under probability and
    under possibility).
-   Theory, hypotheses and tests go in the branch's notebook (A&C eqs. 15–21
-   checked, possibilistic version via Hieu et al. 2025 eq. (1): drafted).
-   Implementation (probabilistic side): `robust.py` = A&C eqs. (18), (20),
-   (21) as a portfolio rule; BMA with its model mixture (§5.2), the other
-   forecasters as one normal (§6.8). Off by default (`RunSettings(tau=…)`,
-   `--tau`); `--rules` picks the portfolio rules, so only the strategies
-   asked for are computed.
-   To ponder before any code: does robustness carry over to possibilistic?
-   The single-normal rule on possibilistic's pooled forecast would treat a
-   possibility-weighted pool as a probability distribution; the sup form
-   (notebook §3) is the candidate. Robust possibilistic left out until then.
+   Implemented on the branch only, not merged into `post-fyp`: `robust.py` = A&C
+   eqs. (18), (20), (21) as a portfolio rule; BMA with its model mixture (§5.2),
+   every other forecaster, possibilistic included, as one normal (§6.8). Off by
+   default (`RunSettings(tau=…)`, `--tau`); `--rules` picks the portfolio rules,
+   so only the strategies asked for are computed.
+   Result at τ = 4 (`ac_integral.ipynb` §2, 20 real datasets, gross of costs):
+   unconstrained, robust raises possibilistic's Sharpe on 20/20 (18 significant),
+   BMA's on 14/20; turnover / leverage barely falls.
+   Open: is there a proper possibilistic version? The one-normal rule treats a
+   possibility-weighted pool as a probability distribution, so it is a baseline.
+   The sup over models was dropped (2026-12-08: the pooled forecast stays); a sup
+   over the pooled model's parameters is a parked idea to discuss with the prof
+   (`sup_over_parameters.tex`, on the branch).
 5. [ ] **Jorion Bayes-Stein and Kan-Zhou in depth** (idea, no branch or
    hypothesis yet; core of a future paper with item 4). Understand both
    procedures and the prof's remark that shrinkage methods are more applicable
@@ -160,14 +159,8 @@
   Too long, little analysis: no leads or interpretation between the figures. Each section
   should open with its question and end with what it shows; §7 should carry the argument;
   cut what feeds no finding (e.g. unconstrained CEQ, dominated by leverage). §6 (robust
-  rules + costs) is empty: it needs `results_robust_tau4`, made only on `research/ac-integral`.
-- [ ] **Costs: measure trades from drifted weights** (DeMiguel, Garlappi & Uppal 2009).
-  Now the trade at t is |w_t − w_{t−1}| from yesterday's *target* weights
-  (`portfolio_evaluation_functions.daily_turnover`). DGU trade from the drifted weights
-  w⁺ = w_{t−1} ⊙ (1 + R_t) / (1 + w_{t−1}ᵀR_t) (total returns, incl. RF). Small for daily
-  rebalancing. Long-only first: unconstrained at 50–300× leverage, 1 + wᵀR can reach or cross 0.
-  Change `daily_turnover` itself so `average_turnover` and the costs stay consistent; changes
-  scalars.csv turnover → regenerate the snapshot reference.
+  rules + costs) is empty: `results_robust_tau4` is now in `dev/`, but the notebook's
+  `RESULTS_DIR` still points to `results_2026-11-20`; switch, rerun, write §7's robust part.
 - [ ] **Simulated datasets: settings for the extension** (to be regenerated with
   new settings; changing them means changing tests). Includes A&C's design:
   41 datasets per DGP, results averaged (less noisy than our one path per DGP).
@@ -188,7 +181,7 @@ Minor tidying (no effect on results; fix when next in those files):
 - [ ] Demo mains in algorithm modules (`bayesian_averaging.main`, `possibilistic_bayesian.demo_run_core`) are the only reason they import data loading; `--algorithms` does the same.
 - [ ] `faster_necessity.py`: GPU path (~400 lines) into its own file; masked / power / exp formulas next to `possibilistic_bayesian._scheme_weights`.
 - [ ] `pipeline_wrapper.py` (~920 lines): run record (`config.json`, `run.log`, resume) into its own module; one driver for the real and simulated loops.
-- [ ] Rolling-window slice `iloc[t-w+1 : t+1]` written 5 times (historical, rolling, Jorion, Kan-Zhou, min-var): one helper.
+- [ ] Rolling-window slice `iloc[t-w+1 : t+1]` written 4 times (rolling, Jorion, Kan-Zhou, min-var): one helper.
 - [ ] Simulated CSVs read in two places with different column rules (pipeline: `Asset*`; Table 1: all but `Date`): one `simulated_datasets.load_sim`.
-- [~] Daily turnover series: `daily_turnover(weights)` exists since 2026-12-08 (`average_turnover` is its mean), but `merge_ablation.ipynb` still re-derives the daily series by hand for the DM test. Left: add it to `evaluation_pipeline.SERIES_METRICS` so `turnover.csv` is written like `log_likelihood.csv`, and load it in the notebook with `load_series`. Existing run folders need `evaluation_pipeline` re-run.
-- [ ] One result type for the difference tests: `SharpeTestResult` and `MeanDifferenceTestResult` name the same fields differently (`sharpe_strategy`/`mean_a`, `outperforms`/`a_higher`, …), so `merge_ablation.ipynb` remaps each by hand. One `DifferenceTestResult` (value_a, value_b, difference, t, p, a_higher, b_higher, n_obs), shared t → p / flags helper, update `compare_to_benchmark` + the notebook; add tests for both (none exist), and `_newey_west_cov` against statsmodels `S_hac_simple(m_centred)/T` (statsmodels as a dev dependency only; matched to 4e-16 on 2026-11-25). On `post-fyp`, after the task list and research.
+- [~] Daily turnover series: `daily_turnover(returns, weights)` exists since 2026-12-08 (`average_turnover` is its mean), but `merge_ablation.ipynb` still re-derives the daily series by hand for the DM test (with the old definition, without drift). Left: add it to `evaluation_pipeline.SERIES_METRICS` so `turnover.csv` is written like `log_likelihood.csv`, and load it in the notebook with `load_series`. Existing run folders need `evaluation_pipeline` re-run.
+- [ ] One result type for the difference tests: `SharpeTestResult` and `MeanDifferenceTestResult` name the same fields differently (`sharpe_strategy`/`mean_a`, `outperforms`/`a_higher`, …), so `merge_ablation.ipynb` remaps each by hand. One `DifferenceTestResult` (value_a, value_b, difference, t, p, a_higher, b_higher, n_obs), shared t → p / flags helper, update `compare_to_benchmark` + the notebook; both have tests already; still to add: `_newey_west_cov` against statsmodels `S_hac_simple(m_centred)/T` (statsmodels as a dev dependency only; matched to 4e-16 on 2026-11-25). On `post-fyp`, after the task list and research.

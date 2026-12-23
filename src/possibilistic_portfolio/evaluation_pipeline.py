@@ -198,7 +198,7 @@ SCALAR_METRICS: dict[str, Callable[[StrategyData], float]] = {
     "avg_log_likelihood": lambda d: _mean(d.log_likelihood),
     "avg_mahalanobis": lambda d: _mean(d.mahalanobis),  # unsquared
     "avg_turnover": lambda d: average_turnover(
-        d.weights, scaling_factor=SCALING_FACTOR
+        d.returns, d.weights, scaling_factor=SCALING_FACTOR
     ),
 }
 
