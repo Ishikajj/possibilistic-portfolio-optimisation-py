@@ -147,7 +147,8 @@ uv run --with nbconvert jupyter nbconvert --to notebook --execute --inplace rese
 
 | File | Role |
 |---|---|
-| `pipeline_wrapper.py` | Top-level orchestration — runs all (or selected) algorithms across all datasets, saves outputs and the run's `config.json` |
+| `pipeline_wrapper.py` | Top-level orchestration — runs all (or selected) algorithms across all datasets, saves outputs |
+| `run_record.py` | What a run writes about itself in its folder: `config.json` (settings, what finished; used by `--resume`) and `run.log` |
 | `evaluation_pipeline.py` | Loads saved outputs, computes all performance metrics, writes summary CSVs |
 | `data_input.py` | Kenneth French CSV loading, excess-return construction, date slicing |
 

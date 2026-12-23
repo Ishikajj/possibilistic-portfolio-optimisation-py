@@ -24,6 +24,7 @@ build/
 # pipeline forecasts (<algo>_predictive.npz), snapshot references
 *.npz
 *.pkl
+*.log
 CLAUDE.md
 # local full run of 2026-11-17 (2.5 GB; code version unclear): kept on disk only
 results_baseline/

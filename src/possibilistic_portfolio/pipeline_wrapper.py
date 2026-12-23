@@ -23,21 +23,15 @@ weighting scheme), and the pipeline turns every forecast into weights with
 each rule in ``PORTFOLIO_RULES`` (Markowitz unconstrained and long-only,
 weight_rules). ``ALGORITHMS`` is both tables, in run order.
 
-Run folders: ``output_dir`` is one run. It gets a ``config.json`` with the
-settings used, and one sub-folder per dataset. Past results are never
-overwritten: a dataset folder that already exists, or a run folder made with
-other settings, raises. ``config.json`` also records, per call, which
-datasets finished (and which algorithms failed) and the end time and
-duration: a call without an end time didn't finish, and under "done" the
-algorithms that finished per dataset. ``resume=True`` (``--resume``) continues
-a stopped run in the same folder: datasets already done are skipped, and in a
-half-finished dataset only the algorithms not done yet run (the files of
-finished algorithms are never touched).
-
-Logging: every run logs with timestamps to the terminal and to ``run.log`` in
-the run folder (appended), including warnings and the time each algorithm
-took. An algorithm that fails is logged with its traceback; the others still
-run, and the end of the run lists the failures.
+Run folders: ``output_dir`` is one run, with one sub-folder per dataset, a
+``config.json`` (settings, what finished) and a ``run.log``; see
+run_record.py. Past results are never overwritten: a dataset folder that
+already exists, or a run folder made with other settings, raises.
+``resume=True`` (``--resume``) continues a stopped run in the same folder:
+datasets already done are skipped, and in a half-finished dataset only the
+algorithms not done yet run (the files of finished algorithms are never
+touched). An algorithm that fails is logged with its traceback; the others
+still run, and the end of the run lists the failures.
 
 Command line (``--help`` for the options)::
 
@@ -51,14 +45,11 @@ Command line (``--help`` for the options)::
 from __future__ import annotations
 
 import argparse
-import json
 import logging
-import subprocess
 import time
-from collections.abc import Callable, Collection, Generator, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -94,7 +85,6 @@ from possibilistic_portfolio.config import (
     ROLLING_WINDOW_SHORT,
     ROOT,
     RUN_ALGORITHMS,
-    SCALING_FACTOR,
     SIM_DATA_DIR,
     START_DATE,
     THETA,
@@ -105,6 +95,7 @@ from possibilistic_portfolio.data_input import (
     prepare_returns,
 )
 from possibilistic_portfolio.predictive import save_predictive
+from possibilistic_portfolio.run_record import RunRecord, duration, run_log
 from possibilistic_portfolio.simulated_datasets import DGPS, sim_paths
 from possibilistic_portfolio.weight_rules import (
     equal_weights,
@@ -289,175 +280,6 @@ def _select_algorithms(algorithms: Sequence[str] | None) -> list[str]:
     return [a for a in ALGORITHMS if a in algorithms]
 
 
-# ── Saving ────────────────────────────────────────────────────────────────────
-
-
-def _code_version() -> str | None:
-    """Short git commit of the code, "+ uncommitted changes" if the working
-    tree differs from it; None when git isn't available."""
-    try:
-        commit, status = (
-            subprocess.run(
-                ["git", *args],
-                cwd=ROOT,
-                capture_output=True,
-                text=True,
-                check=True,
-            ).stdout.strip()
-            for args in (
-                ["rev-parse", "--short", "HEAD"],
-                ["status", "--porcelain", "--untracked-files=no"],
-            )
-        )
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    return f"{commit} + uncommitted changes" if status else commit
-
-
-def record_run_config(
-    output_dir: Path | str, settings: RunSettings, **call: Any
-) -> Path:
-    """Write the settings of a run to ``<output_dir>/config.json``.
-
-    One run folder = one set of settings: if the folder already has a
-    config.json with other settings, this raises instead of mixing results.
-    Each call (real data, simulated data) is appended under ``"calls"`` with
-    its own details (`call`: datasets, date window, algorithms) and the code
-    version. ``SCALING_FACTOR`` is what the evaluation will use (config.py).
-    """
-    output_dir = Path(output_dir)
-    path = output_dir / "config.json"
-    current = {**asdict(settings), "start": settings.start}
-    config: dict[str, Any] = {
-        "SCALING_FACTOR": SCALING_FACTOR,
-        "settings": current,
-        "calls": [],
-    }
-    if path.exists():
-        config = json.loads(path.read_text())
-        if config.get("settings") != current:
-            raise ValueError(
-                f"{path} was written by a run with other settings; use a new "
-                "output folder (one run folder = one set of settings)"
-            )
-    config["calls"].append(
-        {
-            "time": datetime.now().isoformat(timespec="seconds"),
-            "code": _code_version(),
-            **call,
-            "finished": [],
-            "failed": {},
-            "done": {},
-        }
-    )
-    output_dir.mkdir(parents=True, exist_ok=True)
-    _write_json(path, config)
-    return path
-
-
-def _update_run_call(
-    output_dir: Path,
-    *,
-    finished: str | None = None,
-    failed: tuple[str, dict[str, str]] | None = None,
-    done: tuple[str, str] | None = None,
-    end: bool = False,
-) -> None:
-    """Update this run's entry (the last call) in config.json: add a dataset
-    whose outputs are all saved (`finished`), or one where some algorithms
-    failed (`failed` = (dataset, {algorithm: error})), or an algorithm whose
-    outputs are all saved (`done` = (dataset, algorithm)), or record the end
-    time and the duration (`end`). A call without "end_time" didn't finish."""
-    path = output_dir / "config.json"
-    config = json.loads(path.read_text())
-    call = config["calls"][-1]
-    if finished is not None:
-        call["finished"].append(finished)
-    if failed is not None:
-        dataset, errors = failed
-        call["failed"][dataset] = errors
-    if done is not None:
-        dataset, name = done
-        call["done"].setdefault(dataset, []).append(name)
-    if end:
-        now = datetime.now()
-        started = datetime.fromisoformat(call["time"])
-        call["end_time"] = now.isoformat(timespec="seconds")
-        call["duration_min"] = round((now - started).total_seconds() / 60, 1)
-    _write_json(path, config)
-
-
-def _done_algorithms(output_dir: Path) -> dict[str, set[str]]:
-    """Dataset -> algorithms whose outputs are saved, over every call of
-    the run folder so far (what a resumed run doesn't redo)."""
-    path = output_dir / "config.json"
-    done: dict[str, set[str]] = {}
-    if path.exists():
-        for call in json.loads(path.read_text())["calls"]:
-            for dataset, names in call.get("done", {}).items():
-                done.setdefault(dataset, set()).update(names)
-    return done
-
-
-def _write_json(path: Path, content: dict) -> None:
-    path.write_text(json.dumps(content, indent=2, default=str) + "\n")
-
-
-# ── Logging ───────────────────────────────────────────────────────────────────
-
-
-@contextmanager
-def _run_log(output_dir: Path) -> Generator[None]:
-    """Log the package (every ``possibilistic_portfolio`` module) and all
-    warnings, with timestamps, to the terminal and to
-    ``<output_dir>/run.log`` (appended) while the block runs."""
-    output_dir.mkdir(parents=True, exist_ok=True)
-    formatter = logging.Formatter(
-        "%(asctime)s %(levelname)-7s %(message)s", "%Y-%m-%d %H:%M:%S"
-    )
-    handlers: list[logging.Handler] = [
-        logging.StreamHandler(),
-        logging.FileHandler(output_dir / "run.log"),
-    ]
-    loggers = [
-        logging.getLogger("possibilistic_portfolio"),
-        logging.getLogger("py.warnings"),  # warnings.warn, via captureWarnings
-    ]
-    for handler in handlers:
-        handler.setFormatter(formatter)
-    for logger in loggers:
-        logger.setLevel(logging.INFO)
-        for handler in handlers:
-            logger.addHandler(handler)
-    logging.captureWarnings(True)
-    try:
-        yield
-    finally:
-        logging.captureWarnings(False)
-        for logger in loggers:
-            for handler in handlers:
-                logger.removeHandler(handler)
-        for handler in handlers:
-            handler.close()
-
-
-def _duration(seconds: float) -> str:
-    minutes, secs = divmod(round(seconds), 60)
-    return f"{minutes} min {secs} s" if minutes else f"{seconds:.1f} s"
-
-
-def _log_failures(failures: dict[str, dict[str, str]]) -> None:
-    """The summary at the end of a run."""
-    if not failures:
-        log.info("Run finished: every algorithm ran on every dataset")
-        return
-    n = sum(len(errors) for errors in failures.values())
-    log.error("Run finished with %d failed algorithm run(s):", n)
-    for dataset, errors in failures.items():
-        for name, err in errors.items():
-            log.error("  %s / %s: %s", dataset, name, err)
-
-
 # ── Public API ────────────────────────────────────────────────────────────────
 
 
@@ -545,7 +367,7 @@ def calculate_all_functions_perdatasets(
                 "[%s] %s FAILED after %s",
                 dataset_name,
                 name,
-                _duration(time.perf_counter() - started),
+                duration(time.perf_counter() - started),
             )
             failed[name] = f"{type(exc).__name__}: {exc}"
             continue
@@ -553,7 +375,7 @@ def calculate_all_functions_perdatasets(
             "[%s] %s done in %s",
             dataset_name,
             name,
-            _duration(time.perf_counter() - started),
+            duration(time.perf_counter() - started),
         )
         if on_done is not None:
             on_done(name)
@@ -586,56 +408,70 @@ def _save_run(
         table.to_csv(folder / f"{stem}.csv")
 
 
-def _run_dataset(
-    base: Path,
-    dataset_name: str,
-    returns_df: pd.DataFrame,
-    save_rf: Callable[[Path], None],
+# One dataset of a run: (name, prepared returns, its rf.csv).
+Dataset = tuple[str, pd.DataFrame, pd.DataFrame]
+
+
+def _run_datasets(
+    loaded: Iterable[Dataset],
     *,
-    settings: RunSettings,
+    output_dir: Path | str | None,
+    settings: RunSettings | None,
     algorithms: Sequence[str] | None,
-    failures: dict[str, dict[str, str]],
-    resume_done: dict[str, set[str]] | None,
-) -> Path:
-    """One dataset of a run: the algorithms, then ``rf.csv`` (``save_rf``),
-    then its entry in config.json — "finished", or "failed" with the
-    algorithms that failed (also added to ``failures``). Each algorithm is
-    recorded under "done" once saved. ``resume_done`` (resume: dataset ->
-    algorithms done in the run folder) skips what is done already."""
-    folder = base / dataset_name
-    done = None if resume_done is None else resume_done.get(dataset_name, set())
-    if done is not None and set(_select_algorithms(algorithms)) <= done:
-        if (folder / "rf.csv").exists():
-            log.info("[%s] already done, skipped (resume)", dataset_name)
-            return folder
-    started = time.perf_counter()
-    try:
-        folder = calculate_all_functions_perdatasets(
-            returns_df,
-            dataset_name,
-            settings=settings,
-            algorithms=algorithms,
-            output_dir=base,
-            resume_done=done,
-            on_done=lambda name: _update_run_call(
-                base, done=(dataset_name, name)
-            ),
-        )
-        failed: dict[str, str] = {}
-    except AlgorithmsFailed as exc:
-        folder, failed = exc.folder, exc.failed
-    save_rf(folder)
-    if failed:
-        failures[dataset_name] = failed
-        _update_run_call(base, failed=(dataset_name, failed))
-    else:
-        _update_run_call(base, finished=dataset_name)
-    log.info(
-        "[%s] dataset done in %s",
-        dataset_name,
-        _duration(time.perf_counter() - started),
+    resume: bool,
+    **call: Any,
+) -> list[Path]:
+    """The loop over datasets, for real and simulated data: per dataset the
+    algorithms, then ``rf.csv`` (for the CEQ), then its entry in config.json.
+    ``loaded`` is read one at a time, inside the run log. ``call``: what
+    config.json records about this call. Returns the dataset folders."""
+    settings = RunSettings() if settings is None else settings
+    names = _select_algorithms(algorithms)
+    base = Path(output_dir) if output_dir is not None else Path.cwd()
+    record = RunRecord(
+        base,
+        {**asdict(settings), "start": settings.start},
+        resume=resume,
+        **call,
+        algorithms=names,
     )
-    return folder
+    folders: list[Path] = []
+    with run_log(base):
+        log.info("Run folder %s (settings: config.json)", base)
+        for dataset_name, returns_df, rf in loaded:
+            folder = base / dataset_name
+            folders.append(folder)
+            done = None
+            if record.done is not None:
+                done = record.done.get(dataset_name, set())
+                if set(names) <= done and (folder / "rf.csv").exists():
+                    log.info(
+                        "[%s] already done, skipped (resume)", dataset_name
+                    )
+                    continue
+            started = time.perf_counter()
+            failed: dict[str, str] = {}
+            try:
+                calculate_all_functions_perdatasets(
+                    returns_df,
+                    dataset_name,
+                    settings=settings,
+                    algorithms=algorithms,
+                    output_dir=base,
+                    resume_done=done,
+                    on_done=partial(record.algorithm_done, dataset_name),
+                )
+            except AlgorithmsFailed as exc:
+                failed = exc.failed
+            rf.to_csv(folder / "rf.csv", index=False)
+            record.dataset_done(dataset_name, failed)
+            log.info(
+                "[%s] dataset done in %s",
+                dataset_name,
+                duration(time.perf_counter() - started),
+            )
+        record.end()
+    return folders
 
 
 def call_all_datasets(
@@ -679,66 +515,51 @@ def call_all_datasets(
     missing = [str(p) for p in [*paths, Path(risk_free_path)] if not p.exists()]
     if missing:
         raise FileNotFoundError(f"Input files not found: {missing}")
-
-    settings = RunSettings() if settings is None else settings
-    base = Path(output_dir) if output_dir is not None else Path.cwd()
-    resume_done = _done_algorithms(base) if resume else None
-    record_run_config(
-        base,
-        settings,
+    return _run_datasets(
+        _french_datasets(paths, risk_free_path, start_date, end_date),
+        output_dir=output_dir,
+        settings=settings,
+        algorithms=algorithms,
+        resume=resume,
         data="real",
         datasets=[p.stem for p in paths],
         start_date=start_date,
         end_date=end_date,
-        algorithms=_select_algorithms(algorithms),
     )
-    output_folders: list[Path] = []
-    failures: dict[str, dict[str, str]] = {}
 
-    with _run_log(base):
-        log.info("Run folder %s (settings: config.json)", base)
-        for p in paths:
-            for weighting in ("value", "equal"):
-                dataset_name = f"{p.stem}_{weighting}_weighted"
-                log.info("Dataset %s (file %s)", dataset_name, p.name)
-                try:
-                    excess_df = load_excess_returns(
-                        portfolios_path=p,
-                        risk_free_path=risk_free_path,
-                        weighting=weighting,
-                        start_date=start_date,
-                        end_date=end_date,
-                    )
-                except ValueError as exc:  # not a French table file
-                    log.warning(
-                        "Could not load the %s block from %s, skipped: %s",
-                        weighting,
-                        p.name,
-                        exc,
-                    )
-                    continue
 
-                rf = excess_df[["Date", "RF"]]  # same dates (CEQ by date)
-                output_folders.append(
-                    _run_dataset(
-                        base,
-                        dataset_name,
-                        prepare_returns(excess_df),  # indexed by Date
-                        lambda folder, rf=rf: rf.to_csv(
-                            folder / "rf.csv", index=False
-                        ),
-                        settings=settings,
-                        algorithms=algorithms,
-                        failures=failures,
-                        resume_done=resume_done,
-                    )
+def _french_datasets(
+    paths: Sequence[Path],
+    risk_free_path: Path | str,
+    start_date: str | None,
+    end_date: str | None,
+) -> Iterator[Dataset]:
+    for p in paths:
+        for weighting in ("value", "equal"):
+            dataset_name = f"{p.stem}_{weighting}_weighted"
+            log.info("Dataset %s (file %s)", dataset_name, p.name)
+            try:
+                excess_df = load_excess_returns(
+                    portfolios_path=p,
+                    risk_free_path=risk_free_path,
+                    weighting=weighting,
+                    start_date=start_date,
+                    end_date=end_date,
                 )
-        _update_run_call(base, end=True)
-        _log_failures(failures)
-    return output_folders
-
-
-# ── Simulated-data pipeline ───────────────────────────────────────────────────
+            except ValueError as exc:  # not a French table file
+                log.warning(
+                    "Could not load the %s block from %s, skipped: %s",
+                    weighting,
+                    p.name,
+                    exc,
+                )
+                continue
+            # returns indexed by Date; RF on the same dates (CEQ by date)
+            yield (
+                dataset_name,
+                prepare_returns(excess_df),
+                excess_df[["Date", "RF"]],
+            )
 
 
 def call_all_simulated_datasets(
@@ -768,59 +589,38 @@ def call_all_simulated_datasets(
         what config.json lists as done, run the rest.
     """
     sim_data_dir = Path(sim_data_dir)
-    settings = RunSettings() if settings is None else settings
-    base = Path(output_dir) if output_dir is not None else Path.cwd()
-    resume_done = _done_algorithms(base) if resume else None
-    record_run_config(
-        base,
-        settings,
+    return _run_datasets(
+        _simulated_datasets(sim_data_dir, sim_files),
+        output_dir=output_dir,
+        settings=settings,
+        algorithms=algorithms,
+        resume=resume,
         data="simulated",
         datasets=[name for name, _, _ in sim_files],
         files=[port_file for _, port_file, _ in sim_files],
-        algorithms=_select_algorithms(algorithms),
     )
-    output_folders: list[Path] = []
-    failures: dict[str, dict[str, str]] = {}
 
-    with _run_log(base):
-        log.info("Run folder %s (settings: config.json)", base)
-        for dataset_name, port_file, rf_file in sim_files:
-            port_path = sim_data_dir / port_file
-            rf_path = sim_data_dir / rf_file
-            missing = [p for p in (port_path, rf_path) if not p.exists()]
-            if missing:
-                log.warning(
-                    "%s not found, %s skipped. Run "
-                    "simulated_datasets.generate_and_save_sim_datasets() "
-                    "first.",
-                    missing[0],
-                    dataset_name,
-                )
-                continue
 
-            log.info("Simulation %s", dataset_name)
-            portfolios_df = pd.read_csv(port_path)
-            returns_df = portfolios_df[
-                [c for c in portfolios_df.columns if c.startswith("Asset")]
-            ]
-            output_folders.append(
-                _run_dataset(
-                    base,
-                    dataset_name,
-                    returns_df,
-                    # copy RF so the evaluation pipeline can compute CEQ
-                    lambda folder, rf_path=rf_path: pd.read_csv(rf_path).to_csv(
-                        folder / "rf.csv", index=False
-                    ),
-                    settings=settings,
-                    algorithms=algorithms,
-                    failures=failures,
-                    resume_done=resume_done,
-                )
+def _simulated_datasets(
+    sim_data_dir: Path, sim_files: list[tuple[str, str, str]]
+) -> Iterator[Dataset]:
+    for dataset_name, port_file, rf_file in sim_files:
+        port_path = sim_data_dir / port_file
+        rf_path = sim_data_dir / rf_file
+        missing = [p for p in (port_path, rf_path) if not p.exists()]
+        if missing:
+            log.warning(
+                "%s not found, %s skipped. Run "
+                "simulated_datasets.generate_and_save_sim_datasets() "
+                "first.",
+                missing[0],
+                dataset_name,
             )
-        _update_run_call(base, end=True)
-        _log_failures(failures)
-    return output_folders
+            continue
+        log.info("Simulation %s", dataset_name)
+        df = pd.read_csv(port_path)
+        assets = [c for c in df.columns if c.startswith("Asset")]
+        yield dataset_name, df[assets], pd.read_csv(rf_path)
 
 
 # ── Entry points ─────────────────────────────────────────────────────────────

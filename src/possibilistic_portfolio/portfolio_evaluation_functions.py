@@ -246,14 +246,46 @@ def breakeven_cost(returns_df: pd.DataFrame, weights_df: pd.DataFrame) -> float:
     return mean / turnover
 
 
-class SharpeTestResult(NamedTuple):
-    sharpe_strategy: float  # Sharpe of the strategy being tested
-    sharpe_benchmark: float  # Sharpe of the benchmark
-    difference: float  # strategy - benchmark
-    t_statistic: float  # GMM t-stat on the difference
-    outperforms: bool  # strategy significantly better than benchmark
-    underperforms: bool  # strategy significantly worse than benchmark
-    p_approx: float  # approximate two-sided p-value (normal)
+class DifferenceTestResult(NamedTuple):
+    """Two-sided test of value_a - value_b (Sharpe ratios or mean scores)."""
+
+    value_a: float
+    value_b: float
+    difference: float  # value_a - value_b
+    t: float  # Newey-West t-statistic of the difference
+    p: float  # approximate p-value (normal)
+    a_higher: bool  # a significantly higher
+    b_higher: bool  # b significantly higher
+    n_obs: int  # periods compared
+
+
+def _difference_test(
+    value_a: float,
+    value_b: float,
+    long_run_var: float,
+    n_obs: int,
+    confidence: float,
+) -> DifferenceTestResult:
+    """The test itself: ``long_run_var`` = Var(sqrt(n_obs) * difference)."""
+    difference = value_a - value_b
+    se = np.sqrt(max(long_run_var, 0.0) / n_obs)
+    if se > 0:
+        t = difference / se
+    elif difference == 0:
+        t = 0.0  # identical series: no difference (p = 1)
+    else:
+        t = np.sign(difference) * np.inf
+    critical = norm.ppf(1.0 - (1.0 - confidence) / 2.0)
+    return DifferenceTestResult(
+        value_a=value_a,
+        value_b=value_b,
+        difference=difference,
+        t=float(t),
+        p=float(2.0 * norm.sf(abs(t))),
+        a_higher=bool(t > critical),
+        b_higher=bool(t < -critical),
+        n_obs=n_obs,
+    )
 
 
 def _newey_west_cov(moments: np.ndarray, n_lags: int) -> np.ndarray:
@@ -284,7 +316,7 @@ def sharpe_difference_test(
     returns_benchmark: pd.Series,
     n_lags: int = 22,
     confidence: float = 0.95,
-) -> SharpeTestResult:
+) -> DifferenceTestResult:
     """Test whether a strategy's Sharpe ratio significantly differs from a benchmark.
 
     Implements the GMM approach from Anderson & Cheng (2016) Appendix B.1.
@@ -308,9 +340,7 @@ def sharpe_difference_test(
     n_lags            : lags for Newey-West (paper uses 22)
     confidence        : confidence level for the significance flag (default 0.95)
 
-    Returns
-    -------
-    SharpeTestResult namedtuple
+    Returns a DifferenceTestResult: a = the strategy, b = the benchmark.
     """
     idx = returns_strategy.index.intersection(returns_benchmark.index)
     r_s = returns_strategy.loc[idx].to_numpy(dtype=float)
@@ -327,7 +357,6 @@ def sharpe_difference_test(
     sigma_b = float(np.std(r_b, ddof=1))
     s_hat = float(np.mean(r_s)) / sigma_s  # Sharpe of strategy
     sb_hat = float(np.mean(r_b)) / sigma_b  # Sharpe of benchmark
-    d_hat = s_hat - sb_hat
 
     # (T, 4) moment conditions at the estimates
     g1: np.ndarray = r_s - s_hat * sigma_s
@@ -350,36 +379,7 @@ def sharpe_difference_test(
         ]
     )  # jocobian of d_hat w.r.t. the means and variances of the two return series.
     avar_d = float(J_d @ S @ J_d)
-    se_d = np.sqrt(max(avar_d, 0.0) / T)
-
-    if se_d > 0:
-        t_stat = d_hat / se_d
-    elif d_hat == 0:
-        t_stat = 0.0  # identical series: no difference (p = 1)
-    else:
-        t_stat = np.sign(d_hat) * np.inf
-
-    critical = norm.ppf(1.0 - (1.0 - confidence) / 2.0)
-    return SharpeTestResult(
-        sharpe_strategy=s_hat,
-        sharpe_benchmark=sb_hat,
-        difference=d_hat,
-        t_statistic=float(t_stat),
-        outperforms=bool(t_stat > critical),
-        underperforms=bool(t_stat < -critical),
-        p_approx=float(2.0 * norm.sf(abs(t_stat))),
-    )
-
-
-class MeanDifferenceTestResult(NamedTuple):
-    mean_a: float  # mean score of a over the compared periods
-    mean_b: float  # mean score of b
-    difference: float  # mean_a - mean_b
-    t_statistic: float  # Newey-West t-stat on the difference
-    a_higher: bool  # a's mean significantly higher
-    b_higher: bool  # b's mean significantly higher
-    p_approx: float  # approximate two-sided p-value (normal)
-    n_obs: int  # periods compared
+    return _difference_test(s_hat, sb_hat, avar_d, T, confidence)
 
 
 def mean_difference_test(
@@ -387,7 +387,7 @@ def mean_difference_test(
     series_b: pd.Series,
     n_lags: int = 22,
     confidence: float = 0.95,
-) -> MeanDifferenceTestResult:
+) -> DifferenceTestResult:
     """Test whether two strategies' mean per-period scores differ.
 
     Diebold & Mariano (1995): d_t = a_t - b_t on the periods where both are
@@ -410,26 +410,12 @@ def mean_difference_test(
             f"Too few observations ({T}) for Newey-West with {n_lags} lags."
         )
 
-    d_hat = float(d.mean())
-    long_run_var = float(_newey_west_cov(d[:, None], n_lags)[0, 0])
-    se_d = np.sqrt(max(long_run_var, 0.0) / T)
-    if se_d > 0:
-        t_stat = d_hat / se_d
-    elif d_hat == 0:
-        t_stat = 0.0  # identical series: no difference (p = 1)
-    else:
-        t_stat = np.sign(d_hat) * np.inf
-
-    critical = norm.ppf(1.0 - (1.0 - confidence) / 2.0)
-    return MeanDifferenceTestResult(
-        mean_a=float(a.mean()),
-        mean_b=float(b.mean()),
-        difference=d_hat,
-        t_statistic=float(t_stat),
-        a_higher=bool(t_stat > critical),
-        b_higher=bool(t_stat < -critical),
-        p_approx=float(2.0 * norm.sf(abs(t_stat))),
+    return _difference_test(
+        value_a=float(a.mean()),
+        value_b=float(b.mean()),
+        long_run_var=float(_newey_west_cov(d[:, None], n_lags)[0, 0]),
         n_obs=T,
+        confidence=confidence,
     )
 
 
@@ -452,9 +438,8 @@ def compare_to_benchmark(
 
     Returns
     -------
-    DataFrame indexed by strategy name, one column per ``SharpeTestResult``
-    field (sharpe_strategy, sharpe_benchmark, difference, t_statistic,
-    outperforms, underperforms, p_approx).
+    DataFrame indexed by strategy name, one column per
+    ``DifferenceTestResult`` field (a = the strategy, b = the benchmark).
     """
     r_bench = portfolio_returns(returns_df, weights_benchmark)
     rows = {

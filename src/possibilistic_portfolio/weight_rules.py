@@ -35,7 +35,11 @@ import pandas as pd
 from scipy.optimize import minimize
 
 from possibilistic_portfolio.config import ROLLING_WINDOW_LONG, THETA
-from possibilistic_portfolio.predictive import check_aligned, warn_nan_rows
+from possibilistic_portfolio.predictive import (
+    check_aligned,
+    rolling_windows,
+    warn_nan_rows,
+)
 
 
 def solve_or_pinv(A: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -235,12 +239,12 @@ def minimum_variance_weights(
     singular Sigma falls back to the pseudo-inverse (solve_or_pinv)."""
     T, n = returns_df.shape
     weights = np.full((T, n), np.nan)
-    first, end = max(window - 1, start), T - 1  # last row excluded
     ones = np.ones(n)
     skipped = {"1' Sigma^{-1} 1 zero or not finite": 0}
 
-    for t in range(first, end):
-        ret_window = returns_df.iloc[t - window + 1 : t + 1]
+    # last row excluded: no following return to invest in
+    windows = rolling_windows(returns_df.iloc[:-1], start=start, window=window)
+    for t, ret_window in windows:
         w = solve_or_pinv(ret_window.cov(ddof=1).values, ones)
         total = w.sum()
         if total == 0.0 or not np.isfinite(total):
@@ -248,5 +252,5 @@ def minimum_variance_weights(
             continue
         weights[t] = w / total  # normalise to sum to 1
 
-    warn_nan_rows("minimum_variance", skipped, max(end - first, 0))
+    warn_nan_rows("minimum_variance", skipped, len(windows))
     return _weights_frame(weights, returns_df)

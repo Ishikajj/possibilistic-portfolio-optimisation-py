@@ -7,8 +7,7 @@ import pandas as pd
 import pytest
 
 from possibilistic_portfolio.portfolio_evaluation_functions import (
-    MeanDifferenceTestResult,
-    SharpeTestResult,
+    DifferenceTestResult,
     _newey_west_cov,
     average_turnover,
     breakeven_cost,
@@ -287,12 +286,9 @@ def test_sharpe_difference_point_estimates():
         pd.Series(rng.normal(0.0, 0.01, 2000)),
     )
     res = sharpe_difference_test(a, b)
-    assert isinstance(res, SharpeTestResult)
-    assert np.isclose(res.sharpe_strategy, a.mean() / a.std(ddof=1))
-    assert np.isclose(res.sharpe_benchmark, b.mean() / b.std(ddof=1))
-    assert np.isclose(
-        res.difference, res.sharpe_strategy - res.sharpe_benchmark
-    )
+    assert np.isclose(res.value_a, a.mean() / a.std(ddof=1))
+    assert np.isclose(res.value_b, b.mean() / b.std(ddof=1))
+    assert np.isclose(res.difference, res.value_a - res.value_b)
 
 
 def test_sharpe_difference_detects_clear_outperformance_and_is_antisymmetric():
@@ -302,10 +298,10 @@ def test_sharpe_difference_detects_clear_outperformance_and_is_antisymmetric():
         pd.Series(rng.normal(0.0, 0.01, 3000)),
     )
     ab, ba = sharpe_difference_test(a, b), sharpe_difference_test(b, a)
-    assert ab.outperforms and not ab.underperforms
-    assert ba.underperforms and not ba.outperforms
-    assert np.isclose(ab.t_statistic, -ba.t_statistic)
-    assert 0.0 <= ab.p_approx < 0.05
+    assert ab.a_higher and not ab.b_higher
+    assert ba.b_higher and not ba.a_higher
+    assert np.isclose(ab.t, -ba.t)
+    assert 0.0 <= ab.p < 0.05
 
 
 def test_sharpe_difference_identical_series_is_no_difference():
@@ -314,8 +310,8 @@ def test_sharpe_difference_identical_series_is_no_difference():
         warnings.simplefilter("error")  # no RuntimeWarning
         res = sharpe_difference_test(r, r.copy())
     assert res.difference == 0.0
-    assert res.t_statistic == 0.0 and res.p_approx == 1.0
-    assert not res.outperforms and not res.underperforms
+    assert res.t == 0.0 and res.p == 1.0
+    assert not res.a_higher and not res.b_higher
 
 
 def test_sharpe_difference_aligns_on_common_index():
@@ -336,10 +332,9 @@ def test_mean_difference_without_lags_is_the_paired_z_test():
     b = pd.Series(rng.normal(0.0, 1.0, 400))
     res = mean_difference_test(a, b, n_lags=0)
     d = (a - b).to_numpy()
-    assert isinstance(res, MeanDifferenceTestResult)
     assert np.isclose(res.difference, d.mean())
-    assert np.isclose(res.t_statistic, d.mean() / np.sqrt(d.var() / len(d)))
-    assert (res.mean_a, res.mean_b, res.n_obs) == (a.mean(), b.mean(), 400)
+    assert np.isclose(res.t, d.mean() / np.sqrt(d.var() / len(d)))
+    assert (res.value_a, res.value_b, res.n_obs) == (a.mean(), b.mean(), 400)
 
 
 def test_mean_difference_detects_a_shift_and_is_antisymmetric():
@@ -349,14 +344,14 @@ def test_mean_difference_detects_a_shift_and_is_antisymmetric():
     ab, ba = mean_difference_test(a, b), mean_difference_test(b, a)
     assert ab.a_higher and not ab.b_higher
     assert ba.b_higher and not ba.a_higher
-    assert np.isclose(ab.t_statistic, -ba.t_statistic)
-    assert ab.p_approx < 0.05
+    assert np.isclose(ab.t, -ba.t)
+    assert ab.p < 0.05
 
 
 def test_mean_difference_identical_series_is_no_difference():
     s = pd.Series(np.random.default_rng(8).normal(size=300))
     res = mean_difference_test(s, s.copy())
-    assert res.t_statistic == 0.0 and res.p_approx == 1.0
+    assert res.t == 0.0 and res.p == 1.0
     assert not res.a_higher and not res.b_higher
 
 
@@ -395,12 +390,7 @@ def test_compare_to_benchmark_one_row_per_strategy(returns, weights):
         returns, weights, {"x": _other_weights(weights), "y": weights * -1}
     )
     assert list(out.index) == ["x", "y"]
-    assert out.shape[1] == len(SharpeTestResult._fields)
-
-
-def test_compare_to_benchmark_has_named_columns(returns, weights):
-    out = compare_to_benchmark(returns, weights, {"x": _other_weights(weights)})
-    assert list(out.columns) == list(SharpeTestResult._fields)
+    assert list(out.columns) == list(DifferenceTestResult._fields)
 
 
 # --- date index -------------------------------------------------------------
@@ -413,9 +403,7 @@ def test_sharpe_difference_and_ce_match_by_date():
     b = pd.Series(rng.normal(0.0, 0.01, 300), index=dates)
     # benchmark starts 50 days later: only the shared dates are compared
     res = sharpe_difference_test(a, b.iloc[50:])
-    assert np.isclose(
-        res.sharpe_strategy, a.iloc[50:].mean() / a.iloc[50:].std()
-    )
+    assert np.isclose(res.value_a, a.iloc[50:].mean() / a.iloc[50:].std())
 
     returns = pd.DataFrame({"x": a, "y": b})
     w = pd.DataFrame(0.5, index=dates, columns=["x", "y"])

@@ -22,6 +22,7 @@ labels, same order); the timing above is a convention, enforced by those tests.
 
 warn_nan_rows    — the one warning an algorithm gives for rows it had to leave
                    NaN after it started (counts per reason).
+rolling_windows  — the last `window` returns at every row t (every rolling estimate).
 make_predictive  — build the dict; every forecaster returns one, so "index" is
                    always set.
 check_aligned    — raise unless the forecast's index equals the returns' index.
@@ -55,6 +56,17 @@ def warn_nan_rows(
         RuntimeWarning,
         stacklevel=3,  # the caller of the algorithm
     )
+
+
+def rolling_windows(
+    returns_df: pd.DataFrame, *, start: int, window: int
+) -> list[tuple[int, pd.DataFrame]]:
+    """(t, the `window` returns up to and including t) for every row t from
+    `start`, or from the first full window if later (timing: see above)."""
+    return [
+        (t, returns_df.iloc[t - window + 1 : t + 1])
+        for t in range(max(window - 1, start), len(returns_df))
+    ]
 
 
 def make_predictive(

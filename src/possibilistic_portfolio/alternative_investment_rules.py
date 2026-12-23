@@ -21,7 +21,7 @@ after returns_df; `start`, the first row with weights, is always passed (the
 pipeline computes burn_in + periods_until_investment once); window defaults
 to config.ROLLING_WINDOW_LONG. Forecasts start at `start` (or at the first
 full window, if later). Estimates at t use the w returns up to and including
-t: iloc[t-w+1 : t+1] (timing convention: predictive.py).
+t (predictive.rolling_windows; timing convention there).
 """
 
 import numpy as np
@@ -32,7 +32,11 @@ from scipy.special import (
 )  # regularized incomplete beta I_x(a,b)
 
 from possibilistic_portfolio.config import ROLLING_WINDOW_LONG
-from possibilistic_portfolio.predictive import make_predictive, warn_nan_rows
+from possibilistic_portfolio.predictive import (
+    make_predictive,
+    rolling_windows,
+    warn_nan_rows,
+)
 from possibilistic_portfolio.weight_rules import solve_or_pinv
 
 
@@ -146,8 +150,9 @@ def rolling_window_forecast(
     mu_hat = np.full((T, n), np.nan)
     sigma_hat = np.full((T, n, n), np.nan)
 
-    for t in range(max(window - 1, start), T):
-        ret_window = returns_df.iloc[t - window + 1 : t + 1]
+    for t, ret_window in rolling_windows(
+        returns_df, start=start, window=window
+    ):
         mu_hat[t] = ret_window.mean().values
         sigma_hat[t] = ret_window.cov(ddof=1).values
 
@@ -176,8 +181,6 @@ def jorion_bayes_stein_estimates(
             f"window must be > n+2 for c=w-n-2 to be positive; got window={w}, n={n}"
         )
 
-    start = max(w - 1, start)  # first full window
-
     mu_star = np.full((T, n), np.nan)
     sigma_star = np.full((T, n, n), np.nan)
     v = np.full(T, np.nan)
@@ -188,8 +191,8 @@ def jorion_bayes_stein_estimates(
     c = w - n - 2
     skipped = {"minimum-variance mean undefined": 0, "q <= 0 or not finite": 0}
 
-    for t in range(start, T):
-        ret_window = returns_df.iloc[t - w + 1 : t + 1]
+    windows = rolling_windows(returns_df, start=start, window=w)
+    for t, ret_window in windows:
         mu_t = ret_window.mean().to_numpy()
 
         # pandas cov(ddof=1) gives (1/(w-1)) S; paper uses (1/c) S
@@ -220,7 +223,7 @@ def jorion_bayes_stein_estimates(
         J[t] = J_t
         mu_g_scalar_arr[t] = mu_g_scalar
 
-    warn_nan_rows("jorion_bayes_stein", skipped, max(T - start, 0))
+    warn_nan_rows("jorion_bayes_stein", skipped, len(windows))
     return {
         "mu_star": mu_star,
         "sigma_star": sigma_star,
@@ -269,8 +272,6 @@ def kan_zhou_three_fund_estimates(
             f"window must be > n+4 for h to be well-defined; got window={w}, n={n}"
         )
 
-    start = max(w - 1, start)  # first full window
-
     h = ((w - n - 1.0) * (w - n - 4.0)) / (w * (w - 2.0))
 
     mu_star = np.full((T, n), np.nan)
@@ -284,8 +285,8 @@ def kan_zhou_three_fund_estimates(
         "adjusted psi^2 not positive": 0,
     }
 
-    for t in range(start, T):
-        ret_window = returns_df.iloc[t - w + 1 : t + 1]
+    windows = rolling_windows(returns_df, start=start, window=w)
+    for t, ret_window in windows:
         mu_t = ret_window.mean().to_numpy()
 
         # MLE covariance (c=w)
@@ -310,7 +311,7 @@ def kan_zhou_three_fund_estimates(
         Sigma_arr[t] = Sigma_t
         v[t] = v_t
 
-    warn_nan_rows("kan_zhou_three_fund", skipped, max(T - start, 0))
+    warn_nan_rows("kan_zhou_three_fund", skipped, len(windows))
     return {
         "mu_star": mu_star,
         "Sigma": Sigma_arr,

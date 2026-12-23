@@ -155,12 +155,27 @@
   Unconstrained results don't depend on it (only τ/θ matters). Matching A&C long-only:
   θ = 100, τ = 400. Affects every long-only result so far (robust or not); rerun after
   the email to the prof.
-- [ ] **`research/transaction_costs/transaction_costs.ipynb` reads as a display of charts.**
-  Too long, little analysis: no leads or interpretation between the figures. Each section
-  should open with its question and end with what it shows; §7 should carry the argument;
-  cut what feeds no finding (e.g. unconstrained CEQ, dominated by leverage). §6 (robust
-  rules + costs) is empty: `results_robust_tau4` is now in `dev/`, but the notebook's
-  `RESULTS_DIR` still points to `results_2026-11-20`; switch, rerun, write §7's robust part.
+- [ ] **Rewrite the notebooks: they read as displays of charts.** Too long, repeated results,
+  little analysis. For each: every section opens with its question and ends with what it shows;
+  one figure or table per point; cut what feeds no finding; the last section carries the
+  argument; a result lives in one notebook, the others link to it. One at a time, in this order:
+  - [ ] `transaction_costs` (3 figures): §2–4 all answer "who is ahead at which cost"; §5 repeats
+    §2 for CEQ (unconstrained dominated by leverage). §6 (robust rules + costs) is empty:
+    `results_robust_tau4` is now in `dev/`, but `RESULTS_DIR` still points to
+    `results_2026-11-20`; switch, rerun, write §7's robust part.
+  - [ ] `predictive_diagnostics` (7 figures, 6 of them one panel per dataset): §1, §2 and §4 have
+    no interpretation; the argument is all in §5. §4 overlaps `alpha_decay` §2 and §5 and
+    `analysis` §6. Outdated: the autocorrelation hypothesis is "not tested" (`alpha_decay` §4
+    looks at it now). The last cell's claim about weights has nothing behind it.
+  - [ ] `analysis` (11 figures): Sharpe and turnover each get a heatmap, then both again in a
+    combined figure, twice (§7, §8). §4–5 are mostly necessity theory, off by default. §6 credits
+    the smooth mean to "internal validity" (necessity), which this run doesn't use, and says BMA
+    inflates the covariance without testing it. No conclusion. Rerun `evaluation_pipeline` first
+    (turnover definition changed 2026-12-24).
+  - [ ] `merge_ablation` (closed study, light edit): lead with the conclusion, cut the long
+    per-dataset table; it lists runs at 0.10 and 0.224 that don't exist in `dev/`.
+  - [ ] `alpha_decay` (closest to the target): §1–2 show a table and a figure that are only
+    interpreted in §3–4; merge them.
 - [ ] **Simulated datasets: settings for the extension** (to be regenerated with
   new settings; changing them means changing tests). Includes A&C's design:
   41 datasets per DGP, results averaged (less noisy than our one path per DGP).
@@ -180,8 +195,4 @@ Minor tidying (no effect on results; fix when next in those files):
 - [ ] One list of French files: `config.FRENCH_PORTFOLIO_FILES` and `table1_summary_stats.PORTFOLIO_CONFIGS` (+ its own `START`/`END`, duplicating `config.START_DATE`/`END_DATE`) can drift apart.
 - [ ] Demo mains in algorithm modules (`bayesian_averaging.main`, `possibilistic_bayesian.demo_run_core`) are the only reason they import data loading; `--algorithms` does the same.
 - [ ] `faster_necessity.py`: GPU path (~400 lines) into its own file; masked / power / exp formulas next to `possibilistic_bayesian._scheme_weights`.
-- [ ] `pipeline_wrapper.py` (~920 lines): run record (`config.json`, `run.log`, resume) into its own module; one driver for the real and simulated loops.
-- [ ] Rolling-window slice `iloc[t-w+1 : t+1]` written 4 times (rolling, Jorion, Kan-Zhou, min-var): one helper.
 - [ ] Simulated CSVs read in two places with different column rules (pipeline: `Asset*`; Table 1: all but `Date`): one `simulated_datasets.load_sim`.
-- [~] Daily turnover series: `daily_turnover(returns, weights)` exists since 2026-12-08 (`average_turnover` is its mean), but `merge_ablation.ipynb` still re-derives the daily series by hand for the DM test (with the old definition, without drift). Left: add it to `evaluation_pipeline.SERIES_METRICS` so `turnover.csv` is written like `log_likelihood.csv`, and load it in the notebook with `load_series`. Existing run folders need `evaluation_pipeline` re-run.
-- [ ] One result type for the difference tests: `SharpeTestResult` and `MeanDifferenceTestResult` name the same fields differently (`sharpe_strategy`/`mean_a`, `outperforms`/`a_higher`, …), so `merge_ablation.ipynb` remaps each by hand. One `DifferenceTestResult` (value_a, value_b, difference, t, p, a_higher, b_higher, n_obs), shared t → p / flags helper, update `compare_to_benchmark` + the notebook; both have tests already; still to add: `_newey_west_cov` against statsmodels `S_hac_simple(m_centred)/T` (statsmodels as a dev dependency only; matched to 4e-16 on 2026-11-25). On `post-fyp`, after the task list and research.
