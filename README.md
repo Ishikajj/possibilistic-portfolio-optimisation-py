@@ -32,7 +32,7 @@ Download the daily return files you want from the [Kenneth French Data Library](
 
 Paths and default settings live in `src/possibilistic_portfolio/config.py`:
 
-- `FRENCH_PORTFOLIO_FILES` lists the Kenneth French CSV files to run (looked up in `DATASETS_DIR`).
+- `FRENCH_PORTFOLIO_FILES` lists the Kenneth French CSV files to run (looked up in `DATASETS_DIR`), with their names in Table 1.
 - `START_DATE` / `END_DATE` set the date window of the Kenneth French runs (`END_DATE = None`: up to the last date in the files).
 - `RUN_ALGORITHMS` selects the algorithms (`None` = all).
 - `RESULTS_DIR` is the default run folder (`results/`).

@@ -41,7 +41,6 @@ from numpy.linalg import slogdet
 from possibilistic_portfolio import niw
 from possibilistic_portfolio.config import (
     BURN_IN,
-    DATASETS_DIR,
     K_NEIGHBOURS,
     KEEP_NEWEST,
     MERGE_THRESHOLD,
@@ -51,12 +50,7 @@ from possibilistic_portfolio.config import (
     NECESSITY_N_JOBS,
     NU_BANDWIDTH,
     POSSIBILISTIC_MAX_MODELS,
-    RF_PATH,
     USE_NECESSITY,
-)
-from possibilistic_portfolio.data_input import (
-    load_excess_returns,
-    prepare_returns,
 )
 from possibilistic_portfolio.faster_necessity import (
     deterministic_mask_weighting,
@@ -769,41 +763,3 @@ def run_core(
         for scheme in schemes
     }
     return diag_df, forecasts
-
-
-def demo_run_core() -> tuple[pd.DataFrame, dict[str, dict]]:
-    """Run a minimal smoke test of run_core on a short return sample."""
-    df = prepare_returns(
-        load_excess_returns(
-            DATASETS_DIR / "10_Industry_Portfolios_Daily.csv",
-            RF_PATH,
-            start_date="2000-01-01",
-        )
-    )
-    df_small = df.iloc[:150].copy()
-
-    diag_df, forecasts = run_core(
-        df_small,
-        start=20,
-        burn_in=20,
-        merge_threshold=0.15,
-        max_models=10,
-        keep_newest=True,
-        nu_bandwidth=20,
-        k_neighbours=3,
-        gamma=1.0,
-        eta=1.0,
-    )
-
-    if diag_df.empty:
-        raise RuntimeError(
-            "demo_run_core produced an empty diagnostic DataFrame."
-        )
-
-    print("demo_run_core passed")
-    print(diag_df.tail())
-    return diag_df, forecasts
-
-
-if __name__ == "__main__":
-    demo_run_core()

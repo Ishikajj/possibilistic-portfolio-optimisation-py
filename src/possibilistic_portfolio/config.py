@@ -15,19 +15,21 @@ RF_PATH = DATASETS_DIR / "F-F_Research_Data_Factors_daily.csv"
 RESULTS_DIR = ROOT / "results"  # default pipeline output (one folder/dataset)
 FIGURES_DIR = ROOT / "figures"  # regenerable plots / LaTeX tables (gitignored)
 
-# Kenneth French portfolio files run by pipeline_wrapper.main (in DATASETS_DIR)
-FRENCH_PORTFOLIO_FILES = [
-    "6_Portfolios_size_momentum.csv",
-    "10_Portfolios_ltr.csv",
-    "6_Portfolios_size_str.csv",
-    "10_Portfolios_Prior_momentum.csv",
-    "10_Portfolios_Prior_str.csv",
-    "10_Industry_Portfolios_Daily.csv",
-    "10_Portfolios_Formed_on_booktomarket.csv",
-    "10_Portfolios_Formed_on_ME_size.csv",
-    "6_Portfolios_size_ltr.csv",
-    "6_Portfolios_size_btm.csv",
-]
+# Kenneth French portfolio files (in DATASETS_DIR), in run order:
+# file -> (name, short label) in Table 1. Run by pipeline_wrapper.main,
+# summarised by table1_summary_stats.
+FRENCH_PORTFOLIO_FILES: dict[str, tuple[str, str]] = {
+    "10_Industry_Portfolios_Daily.csv": ("Industry", "ind"),
+    "10_Portfolios_Formed_on_ME_size.csv": ("Size", "size"),
+    "10_Portfolios_Formed_on_booktomarket.csv": ("Book-to-market", "beme"),
+    "10_Portfolios_ltr.csv": ("Long-term reversal", "ltr"),
+    "10_Portfolios_Prior_momentum.csv": ("Momentum", "mom"),
+    "10_Portfolios_Prior_str.csv": ("Short-term reversal", "str"),
+    "6_Portfolios_size_btm.csv": ("Size and book-to-market", "size-beme"),
+    "6_Portfolios_size_ltr.csv": ("Size and long-term reversal", "size-ltr"),
+    "6_Portfolios_size_momentum.csv": ("Size and momentum", "size-mom"),
+    "6_Portfolios_size_str.csv": ("Size and short-term reversal", "size-str"),
+}
 
 # Algorithms run by pipeline_wrapper.main / main_simulated: None = all, or
 # names from pipeline_wrapper.ALGORITHMS (`uv run python -m

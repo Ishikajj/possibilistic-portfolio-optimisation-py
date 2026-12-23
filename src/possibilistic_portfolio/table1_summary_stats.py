@@ -23,10 +23,13 @@ import pandas as pd
 
 from possibilistic_portfolio.config import (
     DATASETS_DIR,
+    END_DATE,
     FIGURES_DIR,
+    FRENCH_PORTFOLIO_FILES,
     SIM_N_ASSETS,
     SIM_SEED,
     SIM_T,
+    START_DATE,
 )
 from possibilistic_portfolio.data_input import load_portfolios
 from possibilistic_portfolio.simulated_datasets import (
@@ -47,56 +50,8 @@ class PortfolioConfig:
 
 
 PORTFOLIO_CONFIGS: list[PortfolioConfig] = [
-    PortfolioConfig(
-        name="Industry",
-        label="ind",
-        path=DATASETS_DIR / "10_Industry_Portfolios_Daily.csv",
-    ),
-    PortfolioConfig(
-        name="Size",
-        label="size",
-        path=DATASETS_DIR / "10_Portfolios_Formed_on_ME_size.csv",
-    ),
-    PortfolioConfig(
-        name="Book-to-market",
-        label="beme",
-        path=DATASETS_DIR / "10_Portfolios_Formed_on_booktomarket.csv",
-    ),
-    PortfolioConfig(
-        name="Long-term reversal",
-        label="ltr",
-        path=DATASETS_DIR / "10_Portfolios_ltr.csv",
-    ),
-    PortfolioConfig(
-        name="Momentum",
-        label="mom",
-        path=DATASETS_DIR / "10_Portfolios_Prior_momentum.csv",
-    ),
-    PortfolioConfig(
-        name="Short-term reversal",
-        label="str",
-        path=DATASETS_DIR / "10_Portfolios_Prior_str.csv",
-    ),
-    PortfolioConfig(
-        name="Size and book-to-market",
-        label="size-beme",
-        path=DATASETS_DIR / "6_Portfolios_size_btm.csv",
-    ),
-    PortfolioConfig(
-        name="Size and long-term reversal",
-        label="size-ltr",
-        path=DATASETS_DIR / "6_Portfolios_size_ltr.csv",
-    ),
-    PortfolioConfig(
-        name="Size and momentum",
-        label="size-mom",
-        path=DATASETS_DIR / "6_Portfolios_size_momentum.csv",
-    ),
-    PortfolioConfig(
-        name="Size and short-term reversal",
-        label="size-str",
-        path=DATASETS_DIR / "6_Portfolios_size_str.csv",
-    ),
+    PortfolioConfig(name, label, DATASETS_DIR / file)
+    for file, (name, label) in FRENCH_PORTFOLIO_FILES.items()
 ]
 
 # ---------------------------------------------------------------------------
@@ -268,10 +223,6 @@ def build_sim_panel(
 # ---------------------------------------------------------------------------
 
 if __name__ == "__main__":
-    # --- Ken French date bounds ---
-    START = "1980-01-01"
-    END = None
-
     # Simulated data: size and seed from config.SIM_T / SIM_N_ASSETS / SIM_SEED.
     # Set REGENERATE = True to overwrite existing simulated CSVs
     REGENERATE = True
@@ -283,10 +234,10 @@ if __name__ == "__main__":
         generate_and_save_sim_datasets(list(SIM_NAMES))
 
     print("Building Panel A (value-weighted)...")
-    panel_a = build_panel(PORTFOLIO_CONFIGS, "value", START, END)
+    panel_a = build_panel(PORTFOLIO_CONFIGS, "value", START_DATE, END_DATE)
 
     print("Building Panel B (equal-weighted)...")
-    panel_b = build_panel(PORTFOLIO_CONFIGS, "equal", START, END)
+    panel_b = build_panel(PORTFOLIO_CONFIGS, "equal", START_DATE, END_DATE)
 
     print("Building Panel C (simulated)...")
     panel_c = build_sim_panel()

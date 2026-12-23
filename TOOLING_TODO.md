@@ -150,11 +150,6 @@
 
 ## Open
 
-- [ ] **Long-only θ is 100× off A&C's scale.** Our returns are decimals, A&C's percent:
-  θ = 1 here = θ = 0.01 for A&C, so our long-only investor is ~100× less risk-averse.
-  Unconstrained results don't depend on it (only τ/θ matters). Matching A&C long-only:
-  θ = 100, τ = 400. Affects every long-only result so far (robust or not); rerun after
-  the email to the prof.
 - [ ] **Rewrite the notebooks: they read as displays of charts.** Too long, repeated results,
   little analysis. For each: every section opens with its question and ends with what it shows;
   one figure or table per point; cut what feeds no finding; the last section carries the
@@ -185,14 +180,10 @@
   - Our OU `mean_reverting` (half-life ≈ 13.5 days, moving mean ≈ 40% of factor variance) and `stochastic_volatility` (vol half-life ≈ 14 days) are far more extreme than the literature (predictive R² ~1–2% monthly, half-lives of months–years; daily vol persistence ≈ 0.98–0.99). Either present them as stress tests or recalibrate towards literature values.
   - `cov_break` average vol ≈ 19% and `stochastic_volatility` average vol ≈ 17.7% (σ̄² is the median of v, not the mean) are not matched to the iid 16%, unlike regime / mean-reverting. Decide whether DGPs should share the unconditional variance.
   - The comment above `_simulate_factor_regime_mean` ("this is weird - better use the ou reversion process") was a wish for an OU mean; it is kept as is (the OU version exists as `simulate_mean_reverting_factor`; the regime helper is A&C's DGP 2 as published).
+
+Minor tidying (no effect on results; fix when next in those files):
+- [~] **Necessity on GPU** (`device="cuda"`): untested (PyTorch not installed);
+  GPU scoring is no longer planned.
 - [ ] **CRSP daily data**, to match A&C. Later: there is already a lot of
   data to digest. `../datasets/crsp/` (downloaded March 2026) is out of date:
   re-download when starting.
-- [~] **Necessity on GPU** (`device="cuda"`): untested (PyTorch not installed);
-  GPU scoring is no longer planned.
-
-Minor tidying (no effect on results; fix when next in those files):
-- [ ] One list of French files: `config.FRENCH_PORTFOLIO_FILES` and `table1_summary_stats.PORTFOLIO_CONFIGS` (+ its own `START`/`END`, duplicating `config.START_DATE`/`END_DATE`) can drift apart.
-- [ ] Demo mains in algorithm modules (`bayesian_averaging.main`, `possibilistic_bayesian.demo_run_core`) are the only reason they import data loading; `--algorithms` does the same.
-- [ ] `faster_necessity.py`: GPU path (~400 lines) into its own file; masked / power / exp formulas next to `possibilistic_bayesian._scheme_weights`.
-- [ ] Simulated CSVs read in two places with different column rules (pipeline: `Asset*`; Table 1: all but `Date`): one `simulated_datasets.load_sim`.

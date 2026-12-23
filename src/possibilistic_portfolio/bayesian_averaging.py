@@ -48,13 +48,7 @@ from possibilistic_portfolio.config import (
     BAYESIAN_MAX_MODELS,
     BAYESIAN_PRUNE_THRESHOLD,
     BURN_IN,
-    DATASETS_DIR,
     KEEP_NEWEST,
-    RF_PATH,
-)
-from possibilistic_portfolio.data_input import (
-    load_excess_returns,
-    prepare_returns,
 )
 from possibilistic_portfolio.predictive import make_predictive
 
@@ -371,20 +365,3 @@ def run_core(
         sum_R += R_t
         sum_R2 += R_t**2
     return make_predictive(mu_hat_arr, sigma_hat_arr, returns_df.index)
-
-
-def main() -> None:
-    df = prepare_returns(
-        load_excess_returns(
-            DATASETS_DIR / "10_Industry_Portfolios_Daily.csv",
-            RF_PATH,
-            start_date="2020-01-01",
-        )
-    )
-    forecast = run_core(df, start=100, burn_in=100)
-    print(forecast["mu_hat"])
-    print(forecast["sigma_hat"])
-
-
-if __name__ == "__main__":
-    main()
